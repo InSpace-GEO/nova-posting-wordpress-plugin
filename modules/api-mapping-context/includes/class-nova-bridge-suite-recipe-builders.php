@@ -7,7 +7,7 @@ require_once __DIR__ . '/class-nova-bridge-suite-beaver-publishing.php';
 require_once __DIR__ . '/class-nova-bridge-suite-beaver-shared.php';
 
 final class Nova_Bridge_Suite_Recipe_Builders {
-    const BUILDERS = [ 'bricks', 'elementor', 'gutenberg', 'flatsome', 'enfold', 'cornerstone', 'betheme', 'wpbakery', 'avada', 'divi4', 'divi5', 'beaver', 'breakdance' ];
+    const BUILDERS = [ 'brizy', 'bricks', 'elementor', 'gutenberg', 'flatsome', 'enfold', 'cornerstone', 'betheme', 'wpbakery', 'avada', 'divi4', 'divi5', 'beaver', 'breakdance' ];
     private static $adapters = [];
 
     public static function register(): void {
@@ -21,7 +21,10 @@ final class Nova_Bridge_Suite_Recipe_Builders {
         if ( ! in_array( $builder, self::BUILDERS, true ) ) { return self::error( 'builder', 'This native recipe adapter is unavailable.' ); }
         if ( 'elementor' === $builder && ! class_exists( 'Nova_Bridge_Suite_Recipe_Elementor' ) ) { return self::error( 'builder', 'The Elementor recipe adapter is unavailable.' ); }
         if ( ! isset( self::$adapters[ $builder ] ) ) {
-            if ( 'bricks' === $builder ) {
+            if ( 'brizy' === $builder ) {
+                require_once __DIR__ . '/class-nova-bridge-suite-recipe-brizy.php';
+                self::$adapters[ $builder ] = new Nova_Bridge_Suite_Recipe_Brizy();
+            } elseif ( 'bricks' === $builder ) {
                 require_once __DIR__ . '/class-nova-bridge-suite-recipe-bricks.php';
                 self::$adapters[$builder] = new Nova_Bridge_Suite_Recipe_Bricks();
             } elseif ( 'betheme' === $builder ) {
@@ -86,6 +89,10 @@ final class Nova_Bridge_Suite_Recipe_Builders {
     public static function native_carriers( $post ): array {
         $post_id = (int) $post->ID;
         $content = (string) $post->post_content; $builders = []; $elementor = get_post_meta( $post_id, '_elementor_data', true );
+        if ( class_exists( 'Brizy_Editor_Entity' ) && Brizy_Editor_Entity::isBrizyEnabled( $post_id ) ) {
+            $builders[] = 'brizy';
+            $content = ''; // Brizy stores a rendered copy in the WordPress body.
+        }
         if ( get_post_meta( $post_id, '_bricks_page_content_2', true ) ) {
             $builders[] = 'bricks';
             // Bricks can mirror its active document to WordPress blocks for search.

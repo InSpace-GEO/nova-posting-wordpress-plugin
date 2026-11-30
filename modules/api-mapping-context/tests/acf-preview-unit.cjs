@@ -1,7 +1,7 @@
 const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
 const source = fs.readFileSync(__dirname + '/../assets/mapping-preview.js', 'utf8');
 let nodes = [];
-const context = {document:{querySelectorAll:()=>nodes}, visible:n=>!n.hidden};
+const context = {config:{referenceType:'post'}, document:{querySelectorAll:()=>nodes}, unique:()=>null, visible:n=>!n.hidden};
 vm.createContext(context);
 vm.runInContext(source.slice(source.indexOf('function target('),source.indexOf('function bind(')),context);
 const field={source:'acf',preview_text:'Distinct article content'};

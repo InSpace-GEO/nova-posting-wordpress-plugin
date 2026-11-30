@@ -1,0 +1,206 @@
+<?php
+/** Fixed Brizy layouts retain their editor tree, compiled sections and styling. */
+defined( 'ABSPATH' ) || exit;
+require_once dirname( __DIR__ ) . '/adapters/brizy-text.php';
+require_once dirname( __DIR__ ) . '/adapters/best4u-faq.php';
+
+final class Nova_Bridge_Suite_Recipe_Brizy {
+    private function error( string $message ) { return new WP_Error( 'nova_recipe_brizy', $message, [ 'status' => 409 ] ); }
+    public function metadata( string $type = 'page' ): array {
+        $available = class_exists( 'Brizy_Editor_Post' );
+        return [ 'id' => 'brizy', 'label' => 'Brizy / Pulsief', 'provider' => 'brizy', 'available' => $available,
+            'version' => defined( 'BRIZY_VERSION' ) ? BRIZY_VERSION : '', 'capture' => true, 'starter' => false, 'source_free' => true,
+            'draft' => $available && in_array( $type, [ 'page', 'post' ], true ), 'reason' => $available ? '' : 'Activate Brizy.', 'modes' => [ 'static' ] ];
+    }
+    public function capabilities( string $type = 'page' ): array { return $this->metadata( $type ); }
+    public function starter( string $mode ) { return $this->error( 'Choose an existing Brizy page.' ); }
+    public function containers( array $layout ): array { return []; }
+    public function validate_region( array $layout, array $region ) { return $this->error( 'This adapter supports fixed Brizy layouts.' ); }
+    public function instantiate( array $layout, string $seed, array $context = [] ) { return $this->validate_region( $layout, [] ); }
+    public function replace_region( array $layout, array $region, array $children, array $context = [] ) { return $this->validate_region( $layout, $region ); }
+    private function signature( array $layout ): string {
+        unset( $layout['signature'] );
+        return hash_hmac( 'sha256', 'nova-brizy:' . Nova_Bridge_Suite_Recipe_Engine::digest( $layout ), wp_salt( 'auth' ) );
+    }
+    public function validate_blueprint( array $layout ) {
+        return is_string( $layout['signature'] ?? null ) && hash_equals( $this->signature( $layout ), $layout['signature'] )
+            ? $layout : $this->error( 'Recapture the Brizy reference on this installation.' );
+    }
+    public function capture( int $id ) {
+        if ( ! current_user_can( 'manage_options' ) || ! current_user_can( 'edit_post', $id ) || ! class_exists( 'Brizy_Editor_Post' ) || ! Brizy_Editor_Entity::isBrizyEnabled( $id ) ) {
+            return $this->error( 'Choose an editable Brizy reference.' );
+        }
+        $post = Brizy_Editor_Post::get( $id );
+        $layout = [ 'document' => json_decode( $post->getEditorData( true ), true ), 'sections' => json_decode( $post->getCompiledSections(), true ),
+            'template' => (string) get_page_template_slug( $id ), 'version' => $post->get_compiler_version(), 'controls' => [] ];
+        if ( empty( $layout['document']['items'] ) || empty( $layout['sections']['blocks'] ) || ! Nova_Bridge_Suite_Recipe_Native_Adapter::no_secrets( $layout ) ) {
+            return $this->error( 'Save the reference in Brizy with a rendered section before mapping it.' );
+        }
+        $seen = [];
+        $this->discover( $layout, $layout['document']['items'], '/document/items', $seen );
+        foreach ( $seen as $node => $count ) { if ( $count > 1 ) { unset( $layout['controls'][$node] ); } }
+        $layout['signature'] = $this->signature( $layout );
+        return [ 'builder' => 'brizy', 'blueprint' => $layout, 'suggested_bindings' => [], 'suggested_regions' => [] ] + $this->describe( $layout );
+    }
+    private function discover( array &$layout, array $items, string $path, array &$seen ): void {
+        foreach ( $items as $index => $item ) {
+            $v = $item['value'] ?? []; $type = $item['type'] ?? ''; $node = $v['_id'] ?? '';
+            if ( ! is_string( $node ) || ! preg_match( '/^[a-zA-Z0-9_-]{1,100}$/D', $node ) ) { continue; }
+            $seen[$node] = 1 + ( $seen[$node] ?? 0 );
+            $base = "$path/$index/value";
+            if ( in_array( $type, [ 'Section','Row','Column','Wrapper','Cloneable' ], true ) && is_array( $v['items'] ?? null ) ) {
+                $this->discover( $layout, $v['items'], "$base/items", $seen );
+                continue;
+            }
+            $key = [ 'RichText' => 'text', 'WPCustomShortcode' => 'shortcode' ][$type] ?? '';
+            if ( ! $key || ! is_string( $v[$key] ?? null ) ) { continue; }
+            $source = $v[$key]; $faq = null;
+            if ( 'shortcode' === $key ) {
+                $faq = Nova_Mapping_Best4U_FAQ::capture( $source );
+                if ( ! $faq ) { continue; }
+                $texts = [ $source ];
+            } else {
+                if ( preg_match( '/\{\{|\[[a-z][\w-]*(?:\s|\])/i', $source ) ) { continue; }
+                $texts = array_column( Nova_Mapping_Brizy_Text::slots( $source ), 'text' );
+            }
+            if ( ! $texts ) { continue; }
+            $matches = [];
+            foreach ( $layout['sections']['blocks'] as $block => $section ) {
+                if ( ! str_contains( $section['html'] ?? '', $node ) ) { continue; }
+                $rendered = Nova_Mapping_Brizy_Text::slots( $section['html'] ?? '', $node );
+                if ( array_column( $rendered, 'text' ) === $texts ) { $matches[] = $block; }
+            }
+            if ( 1 !== count( $matches ) ) { continue; }
+            $control = [ 'path' => "$base/$key", 'block' => $matches[0], 'original' => $texts, 'text' => $texts ];
+            if ( $faq ) { $control['faq'] = $faq; }
+            $layout['controls'][$node] = $control;
+        }
+    }
+    public function fields( array $layout ): array {
+        $fields = [];
+        foreach ( $layout['controls'] ?? [] as $id => $control ) {
+            $add = static function ( $target, $value, $kind, $format, $index, $part ) use ( &$fields, $id ) {
+                $fields[] = [ 'target' => $target, 'value' => $value, 'label' => ucfirst( $part ) . ' ' . ( $index + 1 ) . ' · ' . wp_html_excerpt( wp_strip_all_tags( $value ), 48, '…' ),
+                    'kind' => $kind, 'format' => $format, 'writable' => true, 'native_node_id' => $id,
+                    'locator' => [ 'strategy' => 'brizy', 'part' => $part, 'index' => $index, 'precision' => 'field' ] ];
+            };
+            if ( isset( $control['faq'] ) ) {
+                foreach ( $control['faq']['items'] as $i => $row ) {
+                    foreach ( [ Nova_Mapping_Best4U_FAQ::QUESTION => 'question', Nova_Mapping_Best4U_FAQ::ANSWER => 'answer' ] as $key => $part ) {
+                        $add( "/controls/$id/faq/items/$i/$key", (string) $row[$key], $part, 'question' === $part ? 'text' : 'html', $i, $part );
+                    }
+                }
+            } else {
+                foreach ( $control['text'] as $i => $value ) { $add( "/controls/$id/text/$i", $value, 'text', 'text', $i, 'text' ); }
+            }
+        }
+        return $fields;
+    }
+    public function describe( array $layout ): array { return [ 'fields' => $this->fields( $layout ), 'containers' => [], 'warnings' => [] ]; }
+    public function validate_binding( array $layout, array $binding ) {
+        foreach ( $this->fields( $layout ) as $field ) { if ( $field['target'] === $binding['target'] && $field['format'] === $binding['format'] ) { return true; } }
+        return $this->error( 'Choose a captured Brizy field with its original format.' );
+    }
+    public function bind( array $layout, array $binding, $value, array $context = [] ) {
+        $valid = $this->validate_blueprint( $layout ); if ( is_wp_error( $valid ) ) { return $valid; }
+        $valid = $this->validate_binding( $layout, $binding ); if ( is_wp_error( $valid ) ) { return $valid; }
+        if ( ! is_string( $value ) || preg_match( '/\{\{|\[[a-z][\w-]*(?:\s|\])/i', $value )
+            || 'text' === $binding['format'] && wp_strip_all_tags( $value ) !== $value ) { return $this->error( 'Use literal content for this Brizy field.' ); }
+        Nova_Bridge_Suite_Recipe_Engine::put( $layout, $binding['target'], 'html' === $binding['format'] ? wp_kses_post( $value ) : $value );
+        if ( str_contains( $binding['target'], '/faq/items/' ) ) { $parts = explode( '/', $binding['target'] ); $layout['controls'][$parts[2]]['fork'] = true; }
+        $layout['signature'] = $this->signature( $layout );
+        return $layout;
+    }
+    public function finalize( array $layout, string $seed, array $context = [] ) {
+        $valid = $this->validate_blueprint( $layout ); if ( is_wp_error( $valid ) ) { return $valid; }
+        $preview_layout = $this->materialize( $layout, 0 ); if ( is_wp_error( $preview_layout ) ) { return $preview_layout; }
+        $preview = '';
+        foreach ( $this->fields( $layout ) as $field ) { $preview .= 'html' === $field['format'] ? wp_kses_post( $field['value'] ) : '<p>' . esc_html( $field['value'] ) . '</p>'; }
+        return [ 'native_document' => $preview_layout['document'], 'writer_payload' => [ 'brizy' => $layout ], 'preview_html' => $preview, 'warnings' => [], 'summary' => [ 'builder' => 'brizy' ] ];
+    }
+    private function materialize( array $layout, int $id ) {
+        foreach ( $layout['controls'] as $node => $control ) {
+            $values = $control['text'];
+            // A concrete WordPress post ID is needed to name its independent FAQ group.
+            $fork = $id > 0 && ! empty( $control['fork'] );
+            if ( $fork ) { $values = [ Nova_Mapping_Best4U_FAQ::shortcode( $id, $node, $control['faq'] ) ]; }
+            if ( $values === $control['original'] ) { continue; }
+            $html = &$layout['sections']['blocks'][$control['block']]['html'];
+            $slots = Nova_Mapping_Brizy_Text::slots( $html, $node );
+            if ( array_column( $slots, 'text' ) !== $control['original'] ) { return $this->error( 'The Brizy preview text no longer matches its editor field.' ); }
+            $html = $fork ? substr_replace( $html, $values[0], $slots[0]['start'], $slots[0]['length'] ) : Nova_Mapping_Brizy_Text::replace( $html, $slots, $values );
+            unset( $html );
+            $source = Nova_Bridge_Suite_Recipe_Engine::get( $layout, $control['path'] );
+            $new = $fork ? $values[0] : Nova_Mapping_Brizy_Text::replace( $source, Nova_Mapping_Brizy_Text::slots( $source ), $values );
+            Nova_Bridge_Suite_Recipe_Engine::put( $layout, $control['path'], $new );
+        }
+        return $layout;
+    }
+    public function publication_support( string $type ): array {
+        $object = get_post_type_object( $type );
+        $ok = class_exists( 'Brizy_Editor_Post' ) && in_array( $type, [ 'page','post' ], true ) && $object && current_user_can( $object->cap->edit_posts );
+        return [ 'supported' => (bool) $ok, 'reason' => $ok ? '' : 'Activate Brizy and select an editable page or post.' ];
+    }
+    public function publication_probe( string $type, array $payload, string $status ) {
+        $support = $this->publication_support( $type ); if ( ! $support['supported'] ) { return $this->error( $support['reason'] ); }
+        $valid = $this->validate_blueprint( $payload['brizy'] ?? [] ); if ( is_wp_error( $valid ) ) { return $valid; }
+        return [ 'provider_version' => 'brizy-v1', 'brizy' => BRIZY_VERSION ];
+    }
+    public function publication_snapshot( int $id, array $payload ) {
+        if ( ! current_user_can( 'edit_post', $id ) ) { return $this->error( 'The destination cannot be edited.' ); }
+        $post = Brizy_Editor_Post::get( $id );
+        $faqs = [];
+        foreach ( $payload['brizy']['controls'] ?? [] as $node => $control ) {
+            if ( ! empty( $control['fork'] ) ) { $faqs[$node] = Nova_Mapping_Best4U_FAQ::snapshot( $id, $node ); }
+        }
+        return [ 'enabled' => Brizy_Editor_Entity::isBrizyEnabled( $id ), 'document' => json_decode( $post->getEditorData( true ), true ),
+            'sections' => json_decode( $post->getCompiledSections(), true ), 'template' => (string) get_page_template_slug( $id ), 'faqs' => $faqs ];
+    }
+    public function publication_apply( int $id, array $payload, array $fields ) {
+        $post = get_post( $id );
+        if ( ! $post || ! current_user_can( 'edit_post', $id ) ) { return $this->error( 'The destination cannot be edited.' ); }
+        $valid = $this->publication_probe( $post->post_type, $payload, $post->post_status ); if ( is_wp_error( $valid ) ) { return $valid; }
+        $layout = $this->materialize( $payload['brizy'], $id ); if ( is_wp_error( $layout ) ) { return $layout; }
+        foreach ( $layout['controls'] as $node => $control ) {
+            if ( ! empty( $control['fork'] ) ) { $saved = Nova_Mapping_Best4U_FAQ::save( $id, $node, $control['faq'] ); if ( is_wp_error( $saved ) ) { return $saved; } }
+        }
+        try {
+            $builder = Brizy_Editor_Post::get( $id );
+            $builder->enable_editor();
+            $builder->setEditorData( wp_json_encode( $layout['document'] ) );
+            $builder->setDataVersion( $builder->getCurrentDataVersion() + 1 );
+            $builder->save();
+            $builder->setCompiledSections( wp_json_encode( $layout['sections'] ) );
+            $builder->set_compiler_version( $layout['version'] );
+            $builder->set_needs_compile( false );
+            $builder->saveStorage();
+            Brizy_Editor_Post::cleanClassCache();
+            $builder = Brizy_Editor_Post::get( $id );
+            $builder->setTitle( $fields['title'] ?? $post->post_title );
+            $builder->savePost( true );
+            $saved = wp_update_post( wp_slash( [ 'ID' => $id, 'post_excerpt' => $fields['excerpt'] ?? $post->post_excerpt,
+                'page_template' => $layout['template'] ?: 'default' ] ), true );
+            if ( is_wp_error( $saved ) ) { return $saved; }
+        } catch ( Throwable $e ) { return $this->error( 'Brizy could not save the mapped document. Check the destination and retry.' ); }
+        return $this->publication_verify( $id, $payload );
+    }
+    public function publication_verify( int $id, array $payload ) {
+        $valid = $this->validate_blueprint( $payload['brizy'] ?? [] ); if ( is_wp_error( $valid ) ) { return $valid; }
+        $layout = $this->materialize( $valid, $id ); if ( is_wp_error( $layout ) ) { return $layout; }
+        $state = $this->publication_snapshot( $id, $payload ); if ( is_wp_error( $state ) ) { return $state; }
+        foreach ( $layout['controls'] as $node => $control ) {
+            if ( ! empty( $control['fork'] ) && ! Nova_Mapping_Best4U_FAQ::verify( $id, $node, $control['faq'] ) ) { return $this->error( 'The mapped FAQ is missing or has changed.' ); }
+        }
+        return $state['enabled'] && $state['document'] === $layout['document'] && $state['sections'] === $layout['sections'] && $state['template'] === $layout['template']
+            ? true : $this->error( 'Brizy did not retain the mapped editor document and rendered sections.' );
+    }
+    public function verify_saved( int $id, array $payload ) { return $this->publication_verify( $id, $payload ); }
+    public function write_draft( array $payload, array $fields ) {
+        $type = $fields['post_type'] ?? 'page'; $valid = $this->publication_probe( $type, $payload, 'draft' ); if ( is_wp_error( $valid ) ) { return $valid; }
+        $id = wp_insert_post( wp_slash( [ 'post_type' => $type, 'post_status' => 'draft', 'post_title' => $fields['title'] ?? '', 'post_author' => get_current_user_id() ] ), true );
+        if ( is_wp_error( $id ) ) { return $id; }
+        $result = $this->publication_apply( $id, $payload, $fields );
+        return is_wp_error( $result ) ? new WP_Error( 'nova_recipe_brizy', $result->get_error_message(), [ 'status' => 409, 'post_id' => $id ] )
+            : [ 'id' => $id, 'post_id' => $id, 'status' => 'draft', 'preview_url' => get_preview_post_link( $id ) ];
+    }
+}

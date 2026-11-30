@@ -267,6 +267,35 @@
 	}
 	function locate( document, item, config, htmlTargets, diagnostic ) {
 		var locator = item && item.locator; if ( ! locator || locator.reference_id !== config.referenceId ) { return null; }
+		if ( locator.strategy === 'brizy' ) {
+			if ( ! safeId.test( locator.node_id ) || ! Number.isInteger( locator.index ) || locator.index < 0 ) { return null; }
+			var widget = unique( document, 'main .brz-root__container [data-brz-custom-id="' + locator.node_id + '"]' );
+			if ( ! widget || widget.closest( 'nav,header,footer,aside' ) ) { return null; }
+			var part, textRange;
+			if ( locator.part === 'text' ) {
+				var textRoot = unique( widget, '[data-brz-translate-text]' );
+				if ( ! textRoot ) { return null; }
+				var walker = document.createTreeWalker( textRoot, 4 ), textIndex = 0, leaf;
+				while ( ( leaf = walker.nextNode() ) ) {
+					if ( ! leaf.textContent.trim() || leaf.parentElement.closest( 'script,style,noscript,textarea' ) ) { continue; }
+					if ( textIndex++ === locator.index && leaf.textContent === item.current_value ) {
+						part = leaf.parentElement;
+						textRange = document.createRange();
+						textRange.selectNodeContents( leaf );
+						break;
+					}
+				}
+			} else if ( locator.part === 'question' || locator.part === 'answer' ) {
+				var group = unique( widget, '.best4u-im-faq' );
+				var row = group && group.querySelectorAll( ':scope > .bim-item' )[locator.index];
+				part = row && unique( row, ':scope > .bim-' + locator.part );
+				if ( part && locator.part === 'answer' && row.classList.contains( 'bim-dropdown' ) ) {
+					if ( ! row.classList.contains( 'open' ) ) { row.classList.add( 'open' ); }
+					if ( part.style.getPropertyValue( 'max-height' ) !== 'none' ) { part.style.setProperty( 'max-height', 'none', 'important' ); }
+				}
+			}
+			return part ? { node: part, owner: part, range: textRange, precision: 'field' } : null;
+		}
 		if ( locator.strategy === 'embedded_article' ) {
 			var roots = locator.node_id === 'post' ? contentRoots( document ) :
 				( safeId.test( locator.node_id ) ? document.querySelectorAll( '[data-id="' + locator.node_id + '"]' ) : [] );
@@ -390,6 +419,17 @@
 			if ( part ) { var parts = owner.matches( part ) ? [ owner ] : Array.from( owner.querySelectorAll( part ) ).filter( function ( candidate ) { return ! candidate.closest( '[data-nova-preview-node]' ) || candidate.closest( '[data-nova-preview-node]' ) === owner; } ); if ( parts.length === 1 ) { return { node: parts[0], owner: owner, precision: 'field' }; } }
 			return { node: owner, owner: owner, precision: 'widget' };
 		} else if ( strategy === 'core' ) {
+			if ( config.referenceType === 'post' && control === 'title' ) {
+				var brizyTitle = unique( document, 'main .brz-root__container .brz-wp-title-content' );
+				if ( brizyTitle && ! nativeExcluded( brizyTitle ) && normalizeText( brizyTitle.textContent ) === normalizeText( item.current_value || '' ) ) {
+					return { node: brizyTitle, owner: brizyTitle, precision: 'field' };
+				}
+			}
+			if ( config.referenceType === 'post' && ( control === 'content' || control === 'excerpt' ) && document.querySelectorAll( 'main .brz-root__container' ).length ) {
+				var dynamicSelector = control === 'content' ? '.brz-wp-post-content' : '.brz-wp-post-excerpt';
+				owner = unique( document, 'main .brz-root__container ' + dynamicSelector );
+				return owner && ! nativeExcluded( owner ) ? { node: owner, owner: owner, precision: 'region' } : null;
+			}
 			if ( control === 'excerpt' ) { return config.referenceType === 'post' ? valueMatch( document, { text: locator.text, precision: 'region' }, nativeExcluded ) : null; }
 			if ( control === 'featured_image' ) { return config.referenceType === 'post' ? nativeFeatured( document, locator ) : null; }
 			selector = { title: '.entry-title', content: '.entry-content', name: '.woocommerce-products-header__title', description: '.term-description', bottom_content: '.wc-content-below-products' }[ control ];
