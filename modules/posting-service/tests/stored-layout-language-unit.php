@@ -3,10 +3,14 @@
 define( 'ABSPATH', __DIR__ ); $checks = 0;
 class WP_Error { private $code; private $message; public function __construct( $code, $message, $data = [] ) { $this->code = $code; $this->message = $message; } public function get_error_code() { return $this->code; } public function get_error_message() { return $this->message; } }
 function is_wp_error( $value ) { return $value instanceof WP_Error; }
-function wp_parse_url( $url ) { return parse_url( $url ); }
+function wp_parse_url( $url, $component = -1 ) { return parse_url( $url, $component ); }
 function current_user_can( $cap, ...$args ) { return ! $GLOBALS['denied']; }
 function sanitize_title( $value ) { return trim( preg_replace( '/[^a-z0-9]+/', '-', strtolower( $value ) ), '-' ); }
-function get_option( $key, $default = false ) { return $key === 'home' ? ( $GLOBALS['site_home'] ?? 'https://example.test' ) : ( $key === 'permalink_structure' ? '/%postname%/' : $default ); }
+function get_option( $key, $default = false ) { return $GLOBALS['fixture_options'][$key] ?? ( $key === 'home' ? ( $GLOBALS['site_home'] ?? 'https://example.test' ) : ( $key === 'permalink_structure' ? '/%postname%/' : $default ) ); }
+function untrailingslashit( $url ) { return rtrim( $url, '/' ); }
+function PLL() { return (object) [ 'links' => new class {
+    public function get_home_url( $code, $search = false ) { return $search ? $GLOBALS['language_bases'][$code] : $GLOBALS['homes'][$code]; }
+} ]; }
 function home_url( $path = '/' ) { return 'https://example.test' . $path; }
 function get_locale() { return 'de_DE'; }
 function update_option( ...$args ) { throw new RuntimeException( 'Persistent language settings must not change' ); }
@@ -41,6 +45,16 @@ $german = good( Language::creation( 'post_type:page', 'https://example.test/new-
 check( $german['parent'] === 0 && $german['native_language']['code'] === 'de-de', 'Configured slug may differ from language tag' );
 $dutch = good( Language::creation( 'post_type:page', 'https://example.test/nl-nl/new-service/', 'nl-NL' ), 'Delivery selects exact nondefault region' );
 check( $dutch['parent'] === 0 && $dutch['slug'] === 'new-service' && $dutch['native_language']['code'] === 'nl-nl', 'Language directory is not a native parent' );
+$fixture_options = [ 'show_on_front' => 'page', 'page_on_front' => 90 ];
+$language_bases = $homes;
+$groups[90] = [ 'nl-nl' => 91, 'de-de' => 90 ];
+$links[91] = $homes['nl-nl'] = 'https://example.test/nl-nl/homepage/';
+good( Language::delivery_url( '/nl-nl/story/', 'nl-NL' ), 'Dutch sibling of the translated static homepage is routable' );
+bad( Language::delivery_url( '/en/story/', 'nl-NL' ), 'Another language directory stays outside the Dutch route' );
+$links[91] = 'https://example.test/nl-nl/another-page/';
+bad( Language::delivery_url( '/nl-nl/story/', 'nl-NL' ), 'An unrelated homepage override cannot broaden the route' );
+$homes = $language_bases;
+unset( $fixture_options, $groups[90], $links[91] );
 foreach ( [ ['https://example.test/new-service/','nl-NL'], ['https://example.test/en/new-service/','de-DE'], ['https://example.test/nl-be/new-service/','nl-NL'], ['https://example.test/nl-nl/new-service/','nl'], ['https://foreign.test/new-service/','de-DE'], ['https://example.test/?lang=nl-nl','nl-NL'], ['https://example.test/nl-nl/','nl-NL'] ] as $case ) {
     bad( Language::creation( 'post_type:page', $case[0], $case[1] ), 'Reject a foreign, ambiguous or malformed target' );
 }
