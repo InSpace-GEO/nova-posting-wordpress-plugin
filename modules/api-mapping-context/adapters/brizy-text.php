@@ -58,9 +58,48 @@ final class Nova_Mapping_Brizy_Text {
         return $stack || ( null !== $element && 1 !== $owners ) ? [] : $slots;
     }
 
-    public static function replace( string $html, array $slots, array $values ): string {
+    /** Keep a paragraph's native opening tag. Group only verified inline text, never embedded widgets. */
+    public static function paragraphs( string $html, array $slots ): array {
+        if ( ! $slots ) { return []; }
+        $tags = new Nova_Mapping_Otter_HTML_Tags( $html );
+        $groups = []; $start = null; $next = 0;
+        while ( $tags->next_token() ) {
+            $tag = $tags->get_tag();
+            if ( ! in_array( $tag, [ 'P','H1','H2','H3','H4','H5','H6' ], true ) ) { continue; }
+            [ $offset, $length ] = $tags->span();
+            if ( ! $tags->is_tag_closer() ) { $outer = $offset; $start = $offset + $length; continue; }
+            if ( null === $start || $next >= count( $slots ) || $slots[$next]['start'] < $start || $slots[$next]['start'] >= $offset ) { $start = null; continue; }
+            $first = $next;
+            while ( isset( $slots[$next] ) && $slots[$next]['start'] < $offset ) { ++$next; }
+            $inner = substr( $html, $start, $offset - $start );
+            if ( preg_match( '~<(?!/?(?:span|a|b|strong|i|em|u|s|small|sup|sub|mark|br)(?:\s|/?>))~i', $inner ) ) { return []; }
+            // Retain a sole leaf's surrounding span, even when other paragraphs need grouping.
+            $groups[] = 1 === $next - $first ? $slots[$first] : [ 'text' => html_entity_decode( strip_tags( $inner ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ), 'start' => $start, 'length' => $offset - $start ];
+            $groups[count( $groups ) - 1]['element'] = [ $outer, $offset + $length - $outer ];
+            $start = null;
+        }
+        return $next === count( $slots ) ? $groups : [];
+    }
+
+    public static function button_href( string $html, string $node, ?string $replacement = null ): ?string {
+        require_once __DIR__ . '/gutenberg-html-tag-cursor.php';
+        $tags = new Nova_Mapping_Otter_HTML_Tags( $html );
+        $found = null;
+        while ( $tags->next_tag( 'A' ) ) {
+            if ( $tags->get_attribute( 'data-brz-custom-id' ) !== $node ) { continue; }
+            $href = $tags->get_attribute( 'href' );
+            if ( null !== $found || ! is_string( $href ) ) { return null; }
+            $found = $href;
+            if ( null !== $replacement ) { $tags->set_attribute( 'href', $replacement ); }
+        }
+        return null === $found || null === $replacement ? $found : $tags->get_updated_html();
+    }
+
+    public static function replace( string $html, array $slots, array $values, array $omitted = [] ): string {
         foreach ( array_reverse( $slots, true ) as $index => $slot ) {
-            if ( isset( $values[$index] ) && $slot['text'] !== $values[$index] ) {
+            if ( isset( $omitted[$index] ) && isset( $slot['element'] ) ) {
+                $html = substr_replace( $html, '', ...$slot['element'] );
+            } elseif ( isset( $values[$index] ) && $slot['text'] !== $values[$index] ) {
                 $html = substr_replace( $html, esc_html( $values[$index] ), $slot['start'], $slot['length'] );
             }
         }

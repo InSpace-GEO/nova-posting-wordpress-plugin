@@ -32,3 +32,22 @@ foreach ( [
 ] as [ $html, $expected ] ) {
     if ( Nova_Mapping_Brizy_Text::without_widget( $html, 'left' ) !== $expected ) { throw new RuntimeException( 'FAQ removal changed surrounding content or accepted an ambiguous widget.' ); }
 }
+$intro = '<p class="intro">Our <strong>full</strong> <span>introduction.</span></p>';
+$slots = Nova_Mapping_Brizy_Text::slots( $intro );
+$groups = Nova_Mapping_Brizy_Text::paragraphs( $intro, $slots );
+if ( [ 'Our full introduction.' ] !== array_column( $groups, 'text' ) || '<p class="intro">Replacement &amp; text</p>' !== Nova_Mapping_Brizy_Text::replace( $intro, $groups, [ 'Replacement & text' ] ) ) {
+    throw new RuntimeException( 'Fresh capture must replace one complete styled paragraph.' );
+}
+if ( '<p class="intro">Our <strong>old</strong> <span>introduction.</span></p>' !== Nova_Mapping_Brizy_Text::replace( $intro, $slots, [ 1 => 'old' ] ) ) {
+    throw new RuntimeException( 'A saved fragment binding lost its original pointer.' );
+}
+require_once dirname( __DIR__ ) . '/adapters/brizy-image.php';
+$uid = 'wp-' . str_repeat( 'a', 32 ) . '.jpg';
+$source = 'url("https://example.test/?brizy_media=' . $uid . '&brizy_crop=2x")';
+$rule = ' > .brz-bg > .brz-bg-image{background-image:' . $source . ';}';
+$css = '.brz .brz-css-owner' . $rule . '.brz .brz-css-neighbor' . $rule;
+$block = [ 'assets' => [ 'freeStyles' => [ 'generic' => [ [ 'content' => [ 'content' => $css ] ] ] ] ] ];
+if ( ! Nova_Mapping_Brizy_Image::background( $block, [ 'uid' => $uid, 'class' => 'brz-css-owner' ], '' )
+    || $block['assets']['freeStyles']['generic'][0]['content']['content'] !== '.brz .brz-css-owner > .brz-bg > .brz-bg-image{background-image:none;}.brz .brz-css-neighbor' . $rule ) {
+    throw new RuntimeException( 'Omitting a background must preserve neighboring responsive rules using the same image.' );
+}
