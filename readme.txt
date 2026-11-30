@@ -1,5 +1,5 @@
 === NOVA WordPress Plugin ===
-Stable tag: 1.12.3
+Stable tag: 1.12.4
 Requires at least: 6.9
 Requires PHP: 8.0
 License: Proprietary
@@ -10,6 +10,9 @@ Map existing layouts and publish NOVA deliveries to WordPress. Includes optional
 Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge Suite before activating the new plugin. Open Settings > NOVA Settings to configure layouts, the connection and optional modules.
 
 == Changelog ==
+
+= 1.12.4 =
+* Polylang sites with a translated static homepage can now publish to sibling URLs in the same language directory. Deliveries to a different language directory are still rejected.
 
 = 1.12.3 =
 * Multisite publishing now accepts a stored HTTP home address when WordPress serves the same registered site over HTTPS. Deliveries and retries check which site owns the destination.

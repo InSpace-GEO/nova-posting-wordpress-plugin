@@ -46,7 +46,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Language {
             if ( ! is_array( $codes ) || ! is_array( $locales ) || count( $codes ) !== count( $locales ) ) { return self::error( 'The Polylang language catalog is unavailable.' ); }
             $locales = array_values( $locales );
             foreach ( array_values( $codes ) as $index => $code ) {
-                $languages[] = [ 'code' => $code, 'locale' => $locales[$index], 'home' => pll_home_url( $code ) ];
+                $languages[] = [ 'code' => $code, 'locale' => $locales[$index], 'home' => self::polylang_routing_home( $code ) ];
             }
         } else {
             $records = apply_filters( 'wpml_active_languages', null, [ 'skip_missing' => 0 ] );
@@ -64,6 +64,22 @@ final class Nova_Bridge_Suite_Stored_Layout_Language {
             }
         }
         return $languages;
+    }
+
+    private static function polylang_routing_home( $code ) {
+        $home = pll_home_url( $code );
+        if ( 'page' !== get_option( 'show_on_front' ) || ! function_exists( 'PLL' ) || ! is_callable( [ PLL()->links ?? null, 'get_home_url' ] ) ) { return $home; }
+        // For a translated static front page Polylang's search home is the language
+        // base. Its ordinary home can instead be the permalink of the front page.
+        $base = PLL()->links->get_home_url( $code, true );
+        if ( $home === $base || ! is_string( $home ) || ! is_string( $base ) ) { return $home; }
+        $front_id = pll_get_post( (int) get_option( 'page_on_front' ), $code );
+        if ( ! $front_id || untrailingslashit( $home ) !== untrailingslashit( (string) get_permalink( $front_id ) ) ) { return $home; }
+        $front = Nova_Bridge_Suite_Mapped_Content_Target::normalize_url( $home );
+        $route = Nova_Bridge_Suite_Mapped_Content_Target::normalize_url( $base );
+        if ( is_wp_error( $front ) || is_wp_error( $route ) || null !== wp_parse_url( $home, PHP_URL_QUERY ) || null !== wp_parse_url( $base, PHP_URL_QUERY )
+            || $front['origin'] !== $route['origin'] || 0 !== strpos( $front['path'], rtrim( $route['path'], '/' ) . '/' ) ) { return $home; }
+        return $base;
     }
 
     private static function context( string $language, string $type = '', ?string $url = null, bool $resolve_delivery_host = false ) {
