@@ -56,6 +56,12 @@ final class Nova_Bridge_Suite_Native_Media {
                 $field = $acf_fields[$target] ?? [];
                 if ( $target !== ( $entry['id_target'] ?? null ) || empty( $field['writable'] ) || ( $field['native_media']['id_target'] ?? null ) !== $target || isset( $targets[$target] ) ) { return self::error( 'Only a captured ACF image field can receive an imported image.' ); }
                 $targets[$target] = true;
+            } elseif ( 'brizy' === $builder && $builder === ( $entry['kind'] ?? '' ) ) {
+                $adapter = Nova_Bridge_Suite_Recipe_Builders::adapter( $builder );
+                $layout = $adapter->validate_blueprint( $payload['brizy'] ?? [] );
+                if ( is_wp_error( $layout ) ) { return $layout; }
+                $fields = array_column( $adapter->fields( $layout ), null, 'target' );
+                if ( $target !== ( $entry['id_target'] ?? null ) || ( $fields[$target]['native_media']['id_target'] ?? '' ) !== $target ) { return self::error( 'Choose a captured Brizy image.' ); }
             } elseif ( 'betheme' === $builder && $builder === ( $entry['kind'] ?? '' ) ) {
                 $adapter = Nova_Bridge_Suite_Recipe_Builders::adapter( $builder );
                 $description = $adapter->describe( [ 'document' => $payload['betheme_document'] ?? [] ] );
@@ -123,6 +129,12 @@ final class Nova_Bridge_Suite_Native_Media {
                     $result['payload']['meta_all']['acf'] = $document['document'];
                 }
                 elseif ( 'salient_header' === $entry['kind'] ) { $result['payload']['meta']['_nectar_header_bg'] = $id ? $url : ''; }
+                elseif ( 'brizy' === $entry['kind'] ) {
+                    $adapter = Nova_Bridge_Suite_Recipe_Builders::adapter( 'brizy' );
+                    $layout = $adapter->apply_image( $result['payload']['brizy'], $entry['id_target'], $id );
+                    if ( is_wp_error( $layout ) ) { return $layout; }
+                    $result['payload']['brizy'] = $layout;
+                }
                 elseif ( 'betheme' === $entry['kind'] ) {
                     $document = [ 'document' => $result['payload']['betheme_document'] ];
                     Nova_Bridge_Suite_Recipe_Betheme::put( $document, $entry['id_target'], $id ? $url : '' );

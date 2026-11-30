@@ -274,7 +274,18 @@
 			var widget = unique( document, 'main .brz-root__container [data-brz-custom-id="' + locator.node_id + '"]' );
 			if ( ! widget || widget.closest( 'nav,header,footer,aside' ) ) { return null; }
 			var part, textRange;
-			if ( locator.part === 'text' || locator.part === 'button' ) {
+			if ( locator.part === 'paragraph' ) {
+				var richText = unique( widget, '[data-brz-translate-text]' );
+				var paragraphs = richText && Array.from( richText.querySelectorAll( 'p,h1,h2,h3,h4,h5,h6' ) ).filter( function ( p ) { return p.textContent.trim(); } );
+				part = paragraphs && paragraphs[locator.index];
+				if ( part && normalizeText( part.textContent ) !== normalizeText( item.current_value ) ) { return null; }
+			} else if ( locator.part === 'link' ) {
+				part = widget.matches( 'a.brz-btn[href]' ) ? widget : null;
+			} else if ( locator.part === 'background' ) {
+				part = unique( widget, ':scope > .brz-bg > .brz-bg-image' );
+			} else if ( locator.part === 'image' ) {
+				part = unique( widget, 'picture img' );
+			} else if ( locator.part === 'text' || locator.part === 'button' ) {
 				var textRoot = unique( widget, '[data-brz-translate-text]' );
 				if ( ! textRoot ) { return null; }
 				var walker = document.createTreeWalker( textRoot, 4 ), textIndex = 0, leaf;
@@ -296,7 +307,7 @@
 					if ( part.style.getPropertyValue( 'max-height' ) !== 'none' ) { part.style.setProperty( 'max-height', 'none', 'important' ); }
 				}
 			}
-			return part ? { node: part, owner: part, range: textRange, precision: 'field' } : null;
+			return part ? { node: part, owner: [ 'button','link','background','image' ].includes( locator.part ) ? widget : part, range: textRange, precision: 'field' } : null;
 		}
 		if ( locator.strategy === 'embedded_article' ) {
 			var roots = locator.node_id === 'post' ? contentRoots( document ) :

@@ -297,6 +297,23 @@ async function categoryMounted(settings={}){const current=categoryDesign(),choic
   assert.deepEqual(t.controller.state.recipe.bindings.map(binding=>binding.target),[second]);
   assert.equal(t.controller.state.recipe.omissions[0].target,'/document/0/elements/0');
  });
+ await test('Brizy controls map paragraphs, button destinations and images and omit the selected widget',async()=>{
+  const button='/document/items/0/value/items/2';
+  const items=[
+   {label:'Intro paragraph',target:'/controls/intro/text/0',node_target:'/document/items/0/value/items/0/html_elements/0',format:'text'},
+   {label:'Button label',target:'/controls/button/text/0',node_target:button,format:'text'},
+   {label:'Button destination',target:'/controls/button/url',node_target:button,format:'url'},
+   {label:'Column image',target:'/controls/column/image',node_target:'/document/items/1/html_elements/0',format:'url',native_media:{kind:'brizy',id_target:'/controls/column/image'}},
+  ].map(item=>({...item,writable:true}));
+  const t=await visualMounted({request:async(path,payload,current)=>{if(path==='/design'){current.fields=items;current.preview_fields=clone(items);return current;}}});
+  t.controller.selectMode('static');t.controller.next();await t.controller.capture(42);
+  for(const [i,purpose] of ['intro','button_text','link_url','image_url'].entries()){nativeControl(t.host,items[i].label).events.click();choosePurpose(t,purpose);}
+  assert.equal(t.controller.state.recipe.bindings[2].format,'url');
+  assert.equal(t.controller.state.recipe.bindings[3].native_media,true);
+  nativeControl(t.host,'Button destination').events.click();choosePurpose(t,'omit');
+  assert.deepEqual(t.controller.state.recipe.bindings.map(b=>b.target),[items[0].target,items[3].target]);
+  assert.equal(t.controller.state.recipe.omissions[0].target,button);
+ });
  await test('previewing an enclosing ACF section keeps mappings until removal is applied',async()=>{
   const scope={target:'/document/0/acf_rows/sections/0',label:'Sections › Comparison'};
   const items=['First cell','Second cell','Quote'].map((label,i)=>({target:'/document/0/attrs/data/value_'+i,label,format:'text',writable:true,

@@ -2,6 +2,7 @@
 /** Fixed Brizy layouts retain their editor tree, compiled sections and styling. */
 defined( 'ABSPATH' ) || exit;
 require_once dirname( __DIR__ ) . '/adapters/brizy-text.php';
+require_once dirname( __DIR__ ) . '/adapters/brizy-image.php';
 require_once dirname( __DIR__ ) . '/adapters/best4u-faq.php';
 
 final class Nova_Bridge_Suite_Recipe_Brizy {
@@ -36,6 +37,9 @@ final class Nova_Bridge_Suite_Recipe_Brizy {
         if ( empty( $layout['document']['items'] ) || empty( $layout['sections']['blocks'] ) || ! Nova_Bridge_Suite_Recipe_Native_Adapter::no_secrets( $layout ) ) {
             return $this->error( 'Save the reference in Brizy with a rendered section before mapping it.' );
         }
+        $seen = [];
+        $this->discover( $layout, $layout['document']['items'], '/document/items', $seen );
+        foreach ( $seen as $node => $count ) { if ( $count > 1 ) { unset( $layout['controls'][$node] ); } }
         // Compiled block assets repeat large style manifests. Keep them losslessly inside the sealed layout.
         if ( function_exists( 'gzdeflate' ) && function_exists( 'gzinflate' ) ) {
             foreach ( $layout['sections']['blocks'] as $i => $block ) {
@@ -48,9 +52,6 @@ final class Nova_Bridge_Suite_Recipe_Brizy {
                 unset( $layout['sections']['blocks'][$i]['assets'] );
             }
         }
-        $seen = [];
-        $this->discover( $layout, $layout['document']['items'], '/document/items', $seen );
-        foreach ( $seen as $node => $count ) { if ( $count > 1 ) { unset( $layout['controls'][$node] ); } }
         $layout['signature'] = $this->signature( $layout );
         return [ 'builder' => 'brizy', 'blueprint' => $layout, 'suggested_bindings' => [], 'suggested_regions' => [] ] + $this->describe( $layout );
     }
@@ -60,6 +61,15 @@ final class Nova_Bridge_Suite_Recipe_Brizy {
             if ( ! is_string( $node ) || ! preg_match( '/^[a-zA-Z0-9_-]{1,100}$/D', $node ) ) { continue; }
             $seen[$node] = 1 + ( $seen[$node] ?? 0 );
             $base = "$path/$index/value";
+            $image_key = 'Image' === $type ? 'imageSrc' : 'bgImageSrc';
+            if ( ! empty( $v[$image_key] ) && is_string( $v[$image_key] ) && in_array( $type, [ 'Image','Column','Row','SectionItem' ], true ) ) {
+                $image = Nova_Mapping_Brizy_Image::capture( $layout['sections']['blocks'], $node, $v[$image_key], 'Image' !== $type );
+                if ( $image ) {
+                    $ids = get_posts( [ 'post_type' => 'attachment', 'post_status' => 'inherit', 'numberposts' => 1, 'fields' => 'ids', 'meta_key' => 'brizy_attachment_uid', 'meta_value' => $v[$image_key] ] );
+                    $layout['controls'][$node] = $image + [ 'path' => "$base/$image_key", 'image' => $ids ? (string) wp_get_attachment_url( $ids[0] ) : '',
+                        'node_target' => "$path/$index" . ( 'Image' === $type ? '' : '/html_elements/0' ) ];
+                }
+            }
             if ( in_array( $type, [ 'Section','SectionItem','Row','Column','Wrapper','Cloneable','IconText' ], true ) && is_array( $v['items'] ?? null ) ) {
                 $this->discover( $layout, $v['items'], "$base/items", $seen );
                 continue;
@@ -84,7 +94,25 @@ final class Nova_Bridge_Suite_Recipe_Brizy {
             }
             if ( 1 !== count( $matches ) ) { continue; }
             $control = [ 'path' => "$base/$key", 'block' => $matches[0], 'original' => $texts, 'text' => $texts ];
-            if ( 'Button' === $type ) { $control['button'] = true; }
+            $control['node_target'] = "$path/$index";
+            $compiled = $layout['sections']['blocks'][$matches[0]]['html'];
+            if ( 'Button' === $type ) {
+                $control['button'] = true;
+                if ( 'external' === ( $v['linkType'] ?? '' ) && is_string( $v['linkExternal'] ?? null )
+                    && $v['linkExternal'] === Nova_Mapping_Brizy_Text::button_href( $compiled, $node ) ) {
+                    $control['url'] = $v['linkExternal'];
+                }
+            } elseif ( 'RichText' === $type ) {
+                $groups = Nova_Mapping_Brizy_Text::paragraphs( $source, Nova_Mapping_Brizy_Text::slots( $source ) );
+                if ( $groups && ( count( $groups ) > 1 || count( $groups ) < count( $texts ) ) ) {
+                    $compiled_groups = Nova_Mapping_Brizy_Text::paragraphs( $compiled, Nova_Mapping_Brizy_Text::slots( $compiled, $node ) );
+                    $group_text = array_column( $groups, 'text' );
+                    if ( $group_text === array_column( $compiled_groups, 'text' ) ) {
+                        $control['paragraphs'] = true;
+                        $control['text'] = $control['original'] = $group_text;
+                    }
+                }
+            }
             if ( $faq ) { $control['faq'] = $faq; }
             $layout['controls'][$node] = $control;
         }
@@ -92,27 +120,80 @@ final class Nova_Bridge_Suite_Recipe_Brizy {
     public function fields( array $layout ): array {
         $fields = [];
         foreach ( $layout['controls'] ?? [] as $id => $control ) {
-            $add = static function ( $target, $value, $kind, $format, $index, $part ) use ( &$fields, $id ) {
+            if ( 'remove' === ( $control['empty'] ?? '' ) ) { continue; }
+            $add = static function ( $target, $value, $kind, $format, $index, $part ) use ( &$fields, $id, $control ) {
                 $fields[] = [ 'target' => $target, 'value' => $value, 'label' => ucfirst( $part ) . ' ' . ( $index + 1 ) . ' · ' . wp_html_excerpt( wp_strip_all_tags( $value ), 48, '…' ),
                     'kind' => $kind, 'format' => $format, 'writable' => true, 'native_node_id' => $id,
-                    'locator' => [ 'strategy' => 'brizy', 'part' => $part, 'index' => $index, 'precision' => 'field' ] ];
+                    'locator' => [ 'strategy' => 'brizy', 'part' => $part, 'index' => $index, 'precision' => 'field' ] ]
+                    + ( isset( $control['node_target'] ) ? [ 'node_target' => $control['node_target'] ] : [] );
             };
-            if ( isset( $control['faq'] ) ) {
+            if ( isset( $control['media'] ) ) {
+                $target = "/controls/$id/image";
+                $add( $target, $control['image'], 'image_url', 'url', 0, $control['media']['background'] ? 'background' : 'image' );
+                $fields[count( $fields ) - 1]['native_media'] = [ 'kind' => 'brizy', 'id_target' => $target ];
+            } elseif ( isset( $control['faq'] ) ) {
                 foreach ( $control['faq']['items'] as $i => $row ) {
                     foreach ( [ Nova_Mapping_Best4U_FAQ::QUESTION => 'question', Nova_Mapping_Best4U_FAQ::ANSWER => 'answer' ] as $key => $part ) {
                         $add( "/controls/$id/faq/items/$i/$key", (string) $row[$key], $part, 'question' === $part ? 'text' : 'html', $i, $part );
                     }
                 }
             } else {
-                $part = empty( $control['button'] ) ? 'text' : 'button';
-                foreach ( $control['text'] as $i => $value ) { $add( "/controls/$id/text/$i", $value, 'button' === $part ? 'button_text' : 'text', 'text', $i, $part ); }
+                $part = ! empty( $control['button'] ) ? 'button' : ( empty( $control['paragraphs'] ) ? 'text' : 'paragraph' );
+                foreach ( $control['text'] as $i => $value ) {
+                    if ( isset( $control['omitted'][$i] ) ) { continue; }
+                    $add( "/controls/$id/text/$i", $value, 'button' === $part ? 'button_text' : 'text', 'text', $i, $part );
+                    if ( 'paragraph' === $part && count( $control['text'] ) > 1 ) {
+                        $fields[count( $fields ) - 1]['node_target'] = $control['node_target'] . '/html_elements/' . $i;
+                    }
+                }
+                if ( isset( $control['url'] ) ) { $add( "/controls/$id/url", $control['url'], 'link_url', 'url', 0, 'link' ); }
             }
         }
         return $fields;
     }
     public function describe( array $layout ): array { return [ 'fields' => $this->fields( $layout ), 'containers' => [], 'warnings' => [] ]; }
+    public function omit_html_element( array $layout, string $target ) {
+        $valid = $this->validate_blueprint( $layout ); if ( is_wp_error( $valid ) ) { return $valid; }
+        foreach ( $layout['controls'] as &$control ) {
+            if ( empty( $control['paragraphs'] ) || dirname( $target ) !== $control['node_target'] . '/html_elements' ) { continue; }
+            $index = (int) basename( $target );
+            if ( ! isset( $control['text'][$index] ) ) { return $this->error( 'Choose a captured Brizy paragraph.' ); }
+            $control['omitted'][$index] = true;
+            unset( $control );
+            $layout['signature'] = $this->signature( $layout );
+            return $layout;
+        }
+        unset( $control );
+        return $this->remove_node( $layout, dirname( $target ), (int) basename( $target ) );
+    }
+    public function apply_image( array $layout, string $target, int $id ) {
+        $valid = $this->validate_blueprint( $layout ); if ( is_wp_error( $valid ) ) { return $valid; }
+        $fields = array_column( $this->fields( $layout ), null, 'target' );
+        if ( ( $fields[$target]['native_media']['id_target'] ?? '' ) !== $target ) { return $this->error( 'Choose a captured Brizy image.' ); }
+        $asset = $id ? Nova_Mapping_Brizy_Image::attachment( $id ) : null;
+        if ( $id && ! $asset ) { return $this->error( 'The imported image has no usable Brizy media identifier.' ); }
+        $node = $fields[$target]['native_node_id'];
+        if ( $asset ) { $layout['controls'][$node]['replacement'] = $asset; }
+        else { $layout['controls'][$node]['empty'] = 'remove'; }
+        $layout['signature'] = $this->signature( $layout );
+        return $layout;
+    }
+    public function remove_node( array $layout, string $parent, int $index ) {
+        $valid = $this->validate_blueprint( $layout ); if ( is_wp_error( $valid ) ) { return $valid; }
+        foreach ( $layout['controls'] as &$control ) {
+            if ( ( $control['node_target'] ?? '' ) !== "$parent/$index" ) { continue; }
+            $control['empty'] = 'remove';
+            unset( $control['fork'], $control );
+            $layout['signature'] = $this->signature( $layout );
+            return $layout;
+        }
+        return $this->error( 'Choose a captured Brizy element to remove.' );
+    }
     public function validate_binding( array $layout, array $binding ) {
-        foreach ( $this->fields( $layout ) as $field ) { if ( $field['target'] === $binding['target'] && $field['format'] === $binding['format'] ) { return true; } }
+        foreach ( $this->fields( $layout ) as $field ) {
+            if ( $field['target'] === $binding['target'] && $field['format'] === $binding['format']
+                && ( empty( $field['native_media'] ) || true === ( $binding['native_media'] ?? false ) ) ) { return true; }
+        }
         return $this->error( 'Choose a captured Brizy field with its original format.' );
     }
     public function bind( array $layout, array $binding, $value, array $context = [] ) {
@@ -127,7 +208,8 @@ final class Nova_Bridge_Suite_Recipe_Brizy {
     }
     public function finalize( array $layout, string $seed, array $context = [] ) {
         $valid = $this->validate_blueprint( $layout ); if ( is_wp_error( $valid ) ) { return $valid; }
-        if ( ! empty( $context['recipe']['best4u_faq'] ) ) {
+        $faq_node = $context['recipe']['best4u_faq']['node'] ?? null;
+        if ( null !== $faq_node && 'remove' !== ( $layout['controls'][$faq_node]['empty'] ?? '' ) ) {
             $selection = $context['recipe']['best4u_faq'];
             $control = &$layout['controls'][$selection['node']];
             $rows = []; $overflow = [];
@@ -168,10 +250,30 @@ final class Nova_Bridge_Suite_Recipe_Brizy {
         }
         $removed = [];
         foreach ( $layout['controls'] as $node => $control ) {
-            $values = $control['text'];
+            $values = $control['text'] ?? [];
             // A concrete WordPress post ID is needed to name its independent FAQ group.
             $fork = $id > 0 && ! empty( $control['fork'] );
             $empty = $control['empty'] ?? '';
+            if ( isset( $control['media'] ) && ( $control['media']['background'] || 'remove' !== $empty ) ) {
+                if ( ! isset( $control['replacement'] ) && 'remove' !== $empty ) { continue; }
+                $asset = $control['replacement'] ?? [];
+                $uid = 'remove' === $empty ? '' : $asset['uid'];
+                $block = &$layout['sections']['blocks'][$control['block']];
+                if ( $control['media']['background'] ) {
+                    if ( ! Nova_Mapping_Brizy_Image::background( $block, $control['media'], $uid ) ) { return $this->error( 'The captured Brizy background no longer matches its compiled styles.' ); }
+                } else {
+                    $updated = Nova_Mapping_Brizy_Image::picture( $block['html'], $node, $control['media']['uid'], $uid );
+                    if ( null === $updated ) { return $this->error( 'The captured Brizy image no longer matches its compiled picture.' ); }
+                    $block['html'] = $updated;
+                }
+                unset( $block );
+                Nova_Bridge_Suite_Recipe_Engine::put( $layout, $control['path'], $uid );
+                $prefix = substr( $control['path'], 0, -3 );
+                foreach ( [ 'Width' => 'width','Height' => 'height','Extension' => 'extension' ] as $key => $source ) {
+                    if ( isset( $asset[$source] ) ) { Nova_Bridge_Suite_Recipe_Engine::put( $layout, $prefix . $key, $asset[$source] ); }
+                }
+                continue;
+            }
             if ( 'keep' === $empty && $id && Brizy_Editor_Entity::isBrizyEnabled( $id ) ) {
                 $document = json_decode( Brizy_Editor_Post::get( $id )->getEditorData( true ), true );
                 $current = $this->existing_shortcode( $document['items'] ?? [], $node );
@@ -181,22 +283,37 @@ final class Nova_Bridge_Suite_Recipe_Brizy {
             }
             if ( 'remove' === $empty ) {
                 $html = Nova_Mapping_Brizy_Text::without_widget( $layout['sections']['blocks'][$control['block']]['html'], $node );
-                if ( null === $html ) { return $this->error( 'The rendered FAQ widget could not be removed independently.' ); }
+                if ( null === $html ) { return $this->error( 'The rendered Brizy widget could not be removed independently.' ); }
                 $layout['sections']['blocks'][$control['block']]['html'] = $html;
                 $removed[] = $control['path'];
                 continue;
             }
             if ( $fork ) { $values = [ Nova_Mapping_Best4U_FAQ::shortcode( $id, $node, $control['faq'] ) ]; }
-            if ( $values === $control['original'] ) { continue; }
+            if ( isset( $control['url'] ) ) {
+                $path = dirname( $control['path'] ) . '/linkExternal';
+                if ( $control['url'] !== Nova_Bridge_Suite_Recipe_Engine::get( $layout, $path ) ) {
+                    $html = Nova_Mapping_Brizy_Text::button_href( $layout['sections']['blocks'][$control['block']]['html'], $node, $control['url'] );
+                    if ( null === $html ) { return $this->error( 'The rendered button destination could not be verified.' ); }
+                    $layout['sections']['blocks'][$control['block']]['html'] = $html;
+                    Nova_Bridge_Suite_Recipe_Engine::put( $layout, $path, $control['url'] );
+                }
+            }
+            $omitted = $control['omitted'] ?? [];
+            if ( ! $omitted && $values === $control['original'] ) { continue; }
             $html = &$layout['sections']['blocks'][$control['block']]['html'];
             $slots = Nova_Mapping_Brizy_Text::slots( $html, $node );
+            if ( ! empty( $control['paragraphs'] ) ) { $slots = Nova_Mapping_Brizy_Text::paragraphs( $html, $slots ); }
             if ( array_column( $slots, 'text' ) !== $control['original'] ) { return $this->error( 'The Brizy preview text no longer matches its editor field.' ); }
-            $html = isset( $control['faq'] ) ? substr_replace( $html, $values[0], $slots[0]['start'], $slots[0]['length'] ) : Nova_Mapping_Brizy_Text::replace( $html, $slots, $values );
+            $html = isset( $control['faq'] ) ? substr_replace( $html, $values[0], $slots[0]['start'], $slots[0]['length'] ) : Nova_Mapping_Brizy_Text::replace( $html, $slots, $values, $omitted );
             unset( $html );
             $source = Nova_Bridge_Suite_Recipe_Engine::get( $layout, $control['path'] );
-            $new = isset( $control['faq'] ) || ! empty( $control['button'] ) ? $values[0] : Nova_Mapping_Brizy_Text::replace( $source, Nova_Mapping_Brizy_Text::slots( $source ), $values );
+            $editor_slots = Nova_Mapping_Brizy_Text::slots( $source );
+            if ( ! empty( $control['paragraphs'] ) ) { $editor_slots = Nova_Mapping_Brizy_Text::paragraphs( $source, $editor_slots ); }
+            $new = isset( $control['faq'] ) || ! empty( $control['button'] ) ? $values[0] : Nova_Mapping_Brizy_Text::replace( $source, $editor_slots, $values, $omitted );
             Nova_Bridge_Suite_Recipe_Engine::put( $layout, $control['path'], $new );
         }
+        // Stored JSON objects can reorder controls. Remove later numeric indexes first.
+        usort( $removed, static fn( $a, $b ) => strnatcmp( $b, $a ) );
         foreach ( $removed as $path ) {
             $item = dirname( dirname( $path ) );
             $list = dirname( $item );
