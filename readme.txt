@@ -1,5 +1,5 @@
 === NOVA WordPress Plugin ===
-Stable tag: 1.12.4
+Stable tag: 1.13.0
 Requires at least: 6.9
 Requires PHP: 8.0
 License: Proprietary
@@ -10,6 +10,11 @@ Map existing layouts and publish NOVA deliveries to WordPress. Includes optional
 Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge Suite before activating the new plugin. Open Settings > NOVA Settings to configure layouts, the connection and optional modules.
 
 == Changelog ==
+
+= 1.13.0 =
+* Fixed-layout mapping recognizes page-owned Brizy rich text and preserves the surrounding links and typography when writing text. Blog templates can highlight native title, excerpt and content widgets individually.
+* Map existing questions and answers inside Best4U or Onwise FAQ shortcode widgets. Each mapped destination receives its own named FAQ group in the FAQ editor.
+* Whole-widget FAQ mapping fills up to eight supplied pairs. Choose whether an empty delivery removes or preserves the widget. Map an article body for additional pairs.
 
 = 1.12.4 =
 * Polylang sites with a translated static homepage can now publish to sibling URLs in the same language directory. Deliveries to a different language directory are still rejected.

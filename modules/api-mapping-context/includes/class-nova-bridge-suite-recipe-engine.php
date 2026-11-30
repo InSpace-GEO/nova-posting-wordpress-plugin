@@ -81,7 +81,7 @@ final class Nova_Bridge_Suite_Recipe_Engine {
     public static function validate( array $recipe ) {
         return self::guard( static function () use ( $recipe ) {
             self::json( $recipe );
-            if ( array_diff( array_keys( $recipe ), [ 'format', 'mode', 'builder', 'blueprint', 'bindings', 'regions', 'label', 'instructions', 'custom_fields', 'posting_fields', 'seo_fields', 'fixed_terms', 'omissions', 'locale_values', 'article' ] ) || ( $recipe['format'] ?? '' ) !== self::FORMAT || ! in_array( $recipe['mode'] ?? '', [ 'static', 'mixed', 'rules' ], true ) || ! is_string( $recipe['builder'] ?? null ) || ! is_array( $recipe['blueprint'] ?? null ) ) { self::fail( 'Supply a complete versioned static, mixed or rules native recipe.' ); }
+            if ( array_diff( array_keys( $recipe ), [ 'format', 'mode', 'builder', 'blueprint', 'bindings', 'regions', 'label', 'instructions', 'custom_fields', 'posting_fields', 'seo_fields', 'fixed_terms', 'omissions', 'locale_values', 'article', 'best4u_faq' ] ) || ( $recipe['format'] ?? '' ) !== self::FORMAT || ! in_array( $recipe['mode'] ?? '', [ 'static', 'mixed', 'rules' ], true ) || ! is_string( $recipe['builder'] ?? null ) || ! is_array( $recipe['blueprint'] ?? null ) ) { self::fail( 'Supply a complete versioned static, mixed or rules native recipe.' ); }
             Nova_Bridge_Suite_Layout_Locales::validate_manual( $recipe );
             if ( array_key_exists( 'posting_fields', $recipe ) ) {
                 if ( 'static' !== $recipe['mode'] || 'acf' === $recipe['builder'] ) { self::fail( 'Use a fixed native post layout to map editorial custom fields during delivery.' ); }
@@ -101,6 +101,10 @@ final class Nova_Bridge_Suite_Recipe_Engine {
                 Nova_Mapping_Gutenberg_Article::validate( $recipe['article'], $recipe['blueprint'], $recipe['bindings'] ?? [], $recipe['regions'] ?? [] );
             }
             self::metadata( $recipe ); $adapter = self::checked( self::adapter( $recipe['builder'] ) );
+            if ( isset( $recipe['best4u_faq'] ) ) {
+                if ( 'brizy' !== $recipe['builder'] ) { self::fail( 'Best4U FAQ mapping requires a captured Brizy shortcode.' ); }
+                Nova_Mapping_Best4U_FAQ::selection( $recipe );
+            }
             $checked = self::checked( $adapter->validate_blueprint( $recipe['blueprint'] ) );
             if ( ! is_array( $checked ) || self::digest( $checked ) !== self::digest( $recipe['blueprint'] ) ) { self::fail( 'Native validation must not flatten or silently replace the sealed blueprint.' ); }
             $count = 0; self::validate_scope( $recipe['blueprint'], $recipe['bindings'] ?? [], $recipe['regions'] ?? [], $adapter, $recipe['mode'], $count, 0 );

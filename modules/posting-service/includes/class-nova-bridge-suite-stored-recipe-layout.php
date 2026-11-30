@@ -62,9 +62,19 @@ final class Nova_Bridge_Suite_Stored_Recipe_Layout {
         Nova_Bridge_Suite_Layout_Custom_Fields::selections( [ 'builder' => $builder, 'blueprint' => $blueprint, 'posting_fields' => $draft['posting_fields'] ?? [] ] );
         $seo_fields = Nova_WordPress_Layout_SEO::selections( $draft );
         $effective = Nova_Bridge_Suite_Writing_Adapter::adaptation_draft( $draft );
+        $faq_paths = [];
+        if ( isset( $draft['best4u_faq'] ) ) {
+            $faq = Nova_Mapping_Best4U_FAQ::selection( [ 'best4u_faq' => $draft['best4u_faq'], 'blueprint' => $blueprint, 'builder' => $builder ] );
+            $expected = [];
+            $faq_paths = Nova_Mapping_Best4U_FAQ::project( $expected, $faq );
+            foreach ( $faq_paths as $path => $slot ) {
+                if ( ( $draft['fields'][$path] ?? null ) !== $expected['fields'][$path] || ( $draft['target_descriptors'][$path] ?? null ) !== $expected['target_descriptors'][$path] ) { self::fail( 'The saved FAQ slots have changed.' ); }
+            }
+        }
         foreach ( $effective['fields'] ?? [] as $path => $field ) {
             $descriptor = $effective['target_descriptors'][$path] ?? []; $mode = $field['mode'] ?? '';
             if ( ( $descriptor['path'] ?? null ) !== $path || ! in_array( $mode, [ 'adapt', 'protected', 'leave_empty' ], true ) ) { self::fail( 'Each saved field needs its exact native descriptor and supported scalar policy.' ); }
+            if ( isset( $faq_paths[$path] ) ) { $bindings[$path] = [ 'kind' => 'best4u_faq', 'mode' => $mode ] + $faq_paths[$path]; continue; }
             if ( isset( $seo_fields[$path] ) ) {
                 $spec = $seo_fields[$path];
                 if ( ( $descriptor['builder'] ?? '' ) !== 'seo' || ( $field['description']['value_type'] ?? '' ) !== 'text' ) { self::fail( 'The approved SEO destination changed.' ); }
@@ -122,6 +132,7 @@ final class Nova_Bridge_Suite_Stored_Recipe_Layout {
             $layout['article'] = $draft['article'];
         }
         if ( ! empty( $draft['fixed_terms'] ) ) { Nova_WordPress_Fixed_Terms::validate( $draft['fixed_terms'] ); $layout['fixed_terms'] = $draft['fixed_terms']; }
+        if ( $faq_paths ) { $layout['best4u_faq'] = $faq; }
         $layout['digest'] = Nova_Bridge_Suite_Recipe_Engine::digest( $layout );
         $bounded = $draft; $bounded['stored_layout'] = $layout;
         $limit = 'beaver' === $builder ? 1048576 : 524288;
@@ -200,6 +211,12 @@ final class Nova_Bridge_Suite_Stored_Recipe_Layout {
                 $draft['seo_fields'][$path] = $entry;
             }
             if ( isset( $recipe['article'] ) ) { $draft['article'] = $recipe['article']; }
+            if ( ! empty( $recipe['best4u_faq'] ) ) {
+                $draft['best4u_faq'] = Nova_Mapping_Best4U_FAQ::selection( $recipe );
+                Nova_Mapping_Best4U_FAQ::project( $draft, $draft['best4u_faq'] );
+                $draft['guidance_mode'] = 'set';
+                $draft['guidance'] = trim( $draft['guidance'] . ' Use only complete supplied FAQ pairs, in order. Place the first eight in FAQ slots. Retain additional pairs in the mapped article body. Do not invent questions or answers.' );
+            }
             if ( ! empty( $recipe['fixed_terms'] ) ) { $draft['fixed_terms'] = $recipe['fixed_terms']; }
             $draft['stored_layout'] = self::seal( $draft, $builder, $resource, $recipe['blueprint'], [ 'title' => '', 'excerpt' => 'core' === $builder ? ( $recipe['blueprint']['document']['excerpt'] ?? '' ) : '' ], $record['locale_preservation'] ?? [] );
             return $draft;
@@ -224,7 +241,12 @@ final class Nova_Bridge_Suite_Stored_Recipe_Layout {
             $adapter = self::checked( Nova_Bridge_Suite_Recipe_Engine::adapter( $layout['builder'] ) );
             $blueprint = $layout['blueprint']; $post_fields = $layout['post_fields']; $media = []; $custom = []; $vacant = []; $kept = [];
             if ( isset( $layout['locale_preservation'] ) ) { $blueprint = Nova_Bridge_Suite_Layout_Locales::apply( $layout['locale_preservation'], $locale, $blueprint, $adapter ); }
+            $faq_rows = [];
             foreach ( $layout['bindings'] as $path => $binding ) {
+                if ( 'best4u_faq' === $binding['kind'] ) {
+                    if ( isset( $values[$path] ) ) { $faq_rows[$binding['index']][$binding['part']] = $values[$path]; }
+                    continue;
+                }
                 if ( in_array( $binding['kind'], [ 'recipe', 'media' ], true ) ) {
                     // An optional element the delivery left empty is dropped rather than published blank.
                     $optional = 'adapt' === $binding['mode'] && empty( $effective['fields'][$path]['required'] );
@@ -274,6 +296,11 @@ final class Nova_Bridge_Suite_Stored_Recipe_Layout {
                 $blueprint = $article['blueprint']; $article_warnings = $article['warnings'];
             }
             $context = [ 'recipe' => [ 'blueprint' => $layout['blueprint'] ] ];
+            if ( isset( $layout['best4u_faq'] ) ) {
+                ksort( $faq_rows );
+                $context['recipe']['best4u_faq'] = $layout['best4u_faq'];
+                $context['content']['faqs'] = array_values( $faq_rows );
+            }
             if ( $capture_ownership ) {
                 $context['owned_paths'] = array_column( array_filter( $layout['bindings'], static function ( $binding, $path ) use ( $values ) {
                     return 'protected' !== $binding['mode'] && array_key_exists( $path, $values );

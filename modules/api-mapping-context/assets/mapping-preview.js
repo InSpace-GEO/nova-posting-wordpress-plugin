@@ -12,6 +12,11 @@
 	function visible( node ) { return !! ( node && node.getClientRects().length && getComputedStyle( node ).visibility !== 'hidden' ); }
 	function unique( selector, scope ) { var nodes = ( scope || document ).querySelectorAll( selector ); return nodes.length === 1 ? nodes[0] : null; }
 	function target( field ) {
+		if ( field.path === '/title' && config.referenceType === 'post' ) {
+			var brizyTitle = unique( 'main .brz-root__container .brz-wp-title-content' );
+			if ( brizyTitle && ! brizyTitle.closest( 'nav,footer,aside,.wp-block-query,.related-posts' )
+				&& brizyTitle.textContent.trim() === field.preview_text ) { return { node: brizyTitle, precision: 'field' }; }
+		}
 		if ( ( field.source === 'acf' || field.path === '/title' ) && typeof field.preview_text === 'string' ) {
 			var normalize = function ( text ) { return text.replace( /\s+/g, ' ' ).trim(); }, expected = normalize( field.preview_text );
 			if ( expected.length < ( field.path === '/title' ? 1 : 12 ) || expected.length > 20000 ) { return null; }
@@ -30,7 +35,13 @@
 			var selector = { 'heading:title': '.elementor-heading-title', 'text-editor:editor': '.elementor-widget-container', 'button:text': '.elementor-button-text' }[ field.element + ':' + setting ];
 			return { node: selector && unique( selector, widget ) || widget, precision: selector && unique( selector, widget ) ? 'field' : 'widget' };
 		}
-		if ( field.builder === 'gutenberg' && field.element === 'document' ) { var documentNode = unique( '.entry-content' ) || unique( '.wp-block-post-content' ); return documentNode ? { node: documentNode, precision: 'document' } : null; }
+		var blockDocument = field.builder === 'gutenberg' && field.element === 'document';
+		if ( config.referenceType === 'post' && ( blockDocument || field.path === '/content' || field.path === '/excerpt' ) && document.querySelector( 'main .brz-root__container' ) ) {
+			var dynamicSelector = field.path === '/excerpt' ? '.brz-wp-post-excerpt' : '.brz-wp-post-content';
+			var dynamicNode = unique( 'main .brz-root__container ' + dynamicSelector );
+			return dynamicNode && ! dynamicNode.closest( 'nav,header,footer,aside,[role="navigation"]' ) ? { node: dynamicNode, precision: blockDocument ? 'document' : 'region' } : null;
+		}
+		if ( blockDocument ) { var documentNode = unique( '.entry-content' ) || unique( '.wp-block-post-content' ); return documentNode ? { node: documentNode, precision: 'document' } : null; }
 		// Native bindings require known wrappers; ACF text matches above are explicitly labelled.
 		var selector = { '/title': '.entry-title', '/name': '.woocommerce-products-header__title', '/description': '.term-description' }[ field.path ];
 		if ( field.path === '/content' && ! builders.some( function ( b ) { return b !== 'gutenberg'; } ) && ! fields.some( function ( f ) { return f.source === 'builder'; } ) && ! document.querySelector( '[data-elementor-type="wp-page"], [data-elementor-type="single-page"], .fl-builder-content, .fusion-builder-row, .vc_row, .breakdance' ) ) { selector = '.entry-content'; }
