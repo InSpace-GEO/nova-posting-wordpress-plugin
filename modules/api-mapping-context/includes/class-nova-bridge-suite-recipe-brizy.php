@@ -113,28 +113,89 @@ final class Nova_Bridge_Suite_Recipe_Brizy {
     }
     public function finalize( array $layout, string $seed, array $context = [] ) {
         $valid = $this->validate_blueprint( $layout ); if ( is_wp_error( $valid ) ) { return $valid; }
+        if ( ! empty( $context['recipe']['best4u_faq'] ) ) {
+            $selection = $context['recipe']['best4u_faq'];
+            $control = &$layout['controls'][$selection['node']];
+            $rows = []; $overflow = [];
+            foreach ( $context['content']['faqs'] ?? [] as $item ) {
+                $q = $item['question'] ?? '';
+                $a = $item['answer_html'] ?? $item['answer'] ?? '';
+                if ( ! is_string( $q ) || ! is_string( $a ) ) { return $this->error( 'FAQ questions and answers must be text.' ); }
+                $q = trim( $q ); $a = trim( $a );
+                if ( '' === $q && '' === $a ) { continue; }
+                if ( '' === $q || '' === trim( wp_strip_all_tags( $a ) ) || wp_strip_all_tags( $q ) !== $q || wp_kses_post( $a ) !== $a || preg_match( '/\{\{|\[[a-z][\w-]*(?:\s|\])/i', $q . $a ) ) { return $this->error( 'Each populated FAQ slot needs a literal question and a complete answer.' ); }
+                if ( count( $rows ) === Nova_Mapping_Best4U_FAQ::CAPACITY ) { $overflow[] = $q . "\n" . wp_strip_all_tags( $a ); continue; }
+                $row = $control['faq']['items'][count( $rows )] ?? $control['faq']['items'][0];
+                $rows[] = array_replace( $row, [ Nova_Mapping_Best4U_FAQ::QUESTION => $q, Nova_Mapping_Best4U_FAQ::ANSWER => $a ] );
+            }
+            if ( $rows ) { $control['faq']['items'] = $rows; $control['fork'] = true; }
+            else { $control['empty'] = $selection['empty']; if ( 'remove' === $control['empty'] ) { $control['faq']['items'] = []; } }
+            unset( $control );
+            if ( $overflow ) {
+                $bodies = array_filter( $context['recipe']['bindings'] ?? [], static fn( $binding ) => str_starts_with( $binding['id'] ?? '', 'nova_role_rich_text_' ) && preg_match( '~^/controls/[^/]+/text/[0-9]+$~D', $binding['target'] ) );
+                if ( 1 !== count( $bodies ) ) { return $this->error( 'Map one article body to retain FAQ pairs beyond the eight accordion rows.' ); }
+                $path = reset( $bodies )['target'];
+                $body = Nova_Bridge_Suite_Recipe_Engine::get( $layout, $path );
+                Nova_Bridge_Suite_Recipe_Engine::put( $layout, $path, trim( $body . "\n\n" . implode( "\n\n", $overflow ) ) );
+            }
+            $layout['signature'] = $this->signature( $layout );
+        }
         $preview_layout = $this->materialize( $layout, 0 ); if ( is_wp_error( $preview_layout ) ) { return $preview_layout; }
         $preview = '';
         foreach ( $this->fields( $layout ) as $field ) { $preview .= 'html' === $field['format'] ? wp_kses_post( $field['value'] ) : '<p>' . esc_html( $field['value'] ) . '</p>'; }
         return [ 'native_document' => $preview_layout['document'], 'writer_payload' => [ 'brizy' => $layout ], 'preview_html' => $preview, 'warnings' => [], 'summary' => [ 'builder' => 'brizy' ] ];
     }
     private function materialize( array $layout, int $id ) {
+        $removed = [];
         foreach ( $layout['controls'] as $node => $control ) {
             $values = $control['text'];
             // A concrete WordPress post ID is needed to name its independent FAQ group.
             $fork = $id > 0 && ! empty( $control['fork'] );
+            $empty = $control['empty'] ?? '';
+            if ( 'keep' === $empty && $id && Brizy_Editor_Entity::isBrizyEnabled( $id ) ) {
+                $document = json_decode( Brizy_Editor_Post::get( $id )->getEditorData( true ), true );
+                $current = $this->existing_shortcode( $document['items'] ?? [], $node );
+                if ( null === $current ) { $empty = 'remove'; }
+                elseif ( Nova_Mapping_Best4U_FAQ::capture( $current ) ) { $values = [ $current ]; }
+                else { return $this->error( 'The existing FAQ widget no longer references a named FAQ.' ); }
+            }
+            if ( 'remove' === $empty ) {
+                $html = Nova_Mapping_Brizy_Text::without_widget( $layout['sections']['blocks'][$control['block']]['html'], $node );
+                if ( null === $html ) { return $this->error( 'The rendered FAQ widget could not be removed independently.' ); }
+                $layout['sections']['blocks'][$control['block']]['html'] = $html;
+                $removed[] = $control['path'];
+                continue;
+            }
             if ( $fork ) { $values = [ Nova_Mapping_Best4U_FAQ::shortcode( $id, $node, $control['faq'] ) ]; }
             if ( $values === $control['original'] ) { continue; }
             $html = &$layout['sections']['blocks'][$control['block']]['html'];
             $slots = Nova_Mapping_Brizy_Text::slots( $html, $node );
             if ( array_column( $slots, 'text' ) !== $control['original'] ) { return $this->error( 'The Brizy preview text no longer matches its editor field.' ); }
-            $html = $fork ? substr_replace( $html, $values[0], $slots[0]['start'], $slots[0]['length'] ) : Nova_Mapping_Brizy_Text::replace( $html, $slots, $values );
+            $html = isset( $control['faq'] ) ? substr_replace( $html, $values[0], $slots[0]['start'], $slots[0]['length'] ) : Nova_Mapping_Brizy_Text::replace( $html, $slots, $values );
             unset( $html );
             $source = Nova_Bridge_Suite_Recipe_Engine::get( $layout, $control['path'] );
-            $new = $fork ? $values[0] : Nova_Mapping_Brizy_Text::replace( $source, Nova_Mapping_Brizy_Text::slots( $source ), $values );
+            $new = isset( $control['faq'] ) ? $values[0] : Nova_Mapping_Brizy_Text::replace( $source, Nova_Mapping_Brizy_Text::slots( $source ), $values );
             Nova_Bridge_Suite_Recipe_Engine::put( $layout, $control['path'], $new );
         }
+        foreach ( $removed as $path ) {
+            $item = dirname( dirname( $path ) );
+            $list = dirname( $item );
+            $parent = dirname( dirname( $list ) );
+            if ( 'Wrapper' === Nova_Bridge_Suite_Recipe_Engine::get( $layout, "$parent/type" ) && 1 === count( Nova_Bridge_Suite_Recipe_Engine::get( $layout, $list ) ) ) { $item = $parent; }
+            Nova_Bridge_Suite_Recipe_Engine::splice( $layout, dirname( $item ), (int) basename( $item ), 1, [] );
+        }
         return $layout;
+    }
+    private function existing_shortcode( array $items, string $node ): ?string {
+        foreach ( $items as $item ) {
+            $value = $item['value'] ?? [];
+            if ( ( $value['_id'] ?? '' ) === $node ) { return $value['shortcode'] ?? ''; }
+            if ( isset( $value['items'] ) && is_array( $value['items'] ) ) {
+                $found = $this->existing_shortcode( $value['items'], $node );
+                if ( null !== $found ) { return $found; }
+            }
+        }
+        return null;
     }
     public function publication_support( string $type ): array {
         $object = get_post_type_object( $type );

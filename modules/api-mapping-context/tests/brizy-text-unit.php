@@ -24,3 +24,11 @@ foreach ( [ $before . $before, '<div data-brz-custom-id="left"><p>Unbalanced</di
     if ( Nova_Mapping_Brizy_Text::slots( $invalid, 'left' ) ) { throw new RuntimeException( 'Ambiguous or missing control accepted.' ); }
 }
 echo "PASS Brizy scoped text extraction and markup-preserving writes.\n";
+$wrapper = '<div class="brz-wrapper">';
+foreach ( [
+    [ $wrapper . $before . '</div>' . $neighbor, $neighbor ],
+    [ $wrapper . $before . $neighbor . '</div>', $wrapper . $neighbor . '</div>' ],
+    [ $before . $before, null ],
+] as [ $html, $expected ] ) {
+    if ( Nova_Mapping_Brizy_Text::without_widget( $html, 'left' ) !== $expected ) { throw new RuntimeException( 'FAQ removal changed surrounding content or accepted an ambiguous widget.' ); }
+}

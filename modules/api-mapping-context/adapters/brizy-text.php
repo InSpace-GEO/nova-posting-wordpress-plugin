@@ -3,6 +3,31 @@
 defined( 'ABSPATH' ) || exit;
 
 final class Nova_Mapping_Brizy_Text {
+    /** Remove the widget and its single-child Brizy wrapper, retaining surrounding markup verbatim. */
+    public static function without_widget( string $html, string $node ): ?string {
+        require_once __DIR__ . '/gutenberg-html-tag-cursor.php';
+        $tags = new Nova_Mapping_Otter_HTML_Tags( $html );
+        $stack = []; $range = null;
+        while ( $tags->next_token() ) {
+            $tag = $tags->get_tag();
+            if ( ! $tag || in_array( $tag, [ 'AREA','BASE','BR','COL','EMBED','HR','IMG','INPUT','LINK','META','PARAM','SOURCE','TRACK','WBR' ], true ) ) { continue; }
+            [ $start, $length ] = $tags->span();
+            if ( ! $tags->is_tag_closer() ) {
+                $stack[] = [ 'tag' => $tag, 'start' => $start, 'inner' => $start + $length, 'widget' => $tags->get_attribute( 'data-brz-custom-id' ) === $node, 'wrapper' => $tags->has_class( 'brz-wrapper' ) ];
+                continue;
+            }
+            $open = array_pop( $stack );
+            if ( ( $open['tag'] ?? null ) !== $tag ) { return null; }
+            if ( $open['widget'] ) {
+                if ( $range ) { return null; }
+                $range = [ $open['start'], $start + $length ];
+            } elseif ( $range && $open['wrapper'] && $open['inner'] <= $range[0] && $start >= $range[1]
+                && '' === trim( substr( $html, $open['inner'], $range[0] - $open['inner'] ) . substr( $html, $range[1], $start - $range[1] ) ) ) {
+                $range = [ $open['start'], $start + $length ];
+            }
+        }
+        return ! $stack && $range ? substr_replace( $html, '', $range[0], $range[1] - $range[0] ) : null;
+    }
     public static function slots( string $html, ?string $element = null ): array {
         if ( ! class_exists( 'WP_HTML_Tag_Processor' ) ) { return []; }
         require_once __DIR__ . '/gutenberg-html-tag-cursor.php';

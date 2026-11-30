@@ -9,6 +9,44 @@ final class Nova_Mapping_Best4U_FAQ {
     private const ITEMS = 'field_5dde80d02d17e';
     public const QUESTION = 'field_5dde812a2d17f';
     public const ANSWER = 'field_5dde81362d180';
+    public const CAPACITY = 8;
+
+    public static function selection( array $recipe ): array {
+        $selection = $recipe['best4u_faq'] ?? [];
+        if ( ! $selection ) { return []; }
+        $node = $selection['node'] ?? null;
+        if ( 'brizy' !== ( $recipe['builder'] ?? '' ) || ! is_string( $node ) || ! isset( $recipe['blueprint']['controls'][$node]['faq'] ) || ! in_array( $selection['empty'] ?? '', [ 'remove', 'keep' ], true ) ) {
+            throw new InvalidArgumentException( 'Choose a captured Best4U FAQ and its empty-content behavior.' );
+        }
+        foreach ( $recipe['bindings'] ?? [] as $binding ) {
+            if ( str_starts_with( $binding['target'], "/controls/$node/faq/" ) ) { throw new InvalidArgumentException( 'Clear individual row mappings before mapping the whole FAQ.' ); }
+        }
+        return [ 'node' => $node, 'empty' => $selection['empty'] ];
+    }
+
+    public static function project( array &$draft, array $selection ): array {
+        $prefix = '/best4u/' . $selection['node'];
+        $uuid = static function ( string $path ): string {
+            $hash = hash( 'sha256', $path );
+            return substr( $hash, 0, 8 ) . '-' . substr( $hash, 8, 4 ) . '-4' . substr( $hash, 13, 3 ) . '-8' . substr( $hash, 17, 3 ) . '-' . substr( $hash, 20, 12 );
+        };
+        $group = [ 'id' => $uuid( $prefix ), 'label' => 'FAQ', 'slots' => [] ];
+        $paths = [];
+        for ( $i = 0; $i < self::CAPACITY; ++$i ) {
+            $slot = [ 'id' => $uuid( "$prefix/$i" ), 'ordinal' => $i, 'fields' => [] ];
+            foreach ( [ 'question' => 'text', 'answer' => 'rich_text' ] as $part => $type ) {
+                $path = "$prefix/$i/$part";
+                $label = 'FAQ ' . ( $i + 1 ) . ' ' . $part;
+                $draft['fields'][$path] = [ 'mode' => 'adapt', 'source_path' => '', 'required' => false, 'instructions' => '', 'description' => [ 'label' => $label, 'purpose' => "The $part of the corresponding supplied FAQ pair in source order. Leave empty when absent.", 'value_type' => $type, 'constraints' => [] ] ];
+                $draft['target_descriptors'][$path] = [ 'path' => $path, 'builder' => 'brizy' ];
+                $slot['fields'][] = $path;
+                $paths[$path] = [ 'index' => $i, 'part' => $part ];
+            }
+            $group['slots'][] = $slot;
+        }
+        $draft['destination_groups'][] = $group;
+        return $paths;
+    }
 
     private static function groups(): array {
         // Re-read after acquiring the writer lock, including inside a long-running delivery request.
