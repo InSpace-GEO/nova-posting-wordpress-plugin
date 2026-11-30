@@ -109,6 +109,32 @@ final class Nova_Bridge_Suite_Translation_Source {
         return $records;
     }
 
+    public static function shared_polylang_url( array $identity, array $context, array $requested ) {
+        if ( isset( $identity['url_family'] ) || empty( $identity['site_id'] ) || empty( $identity['url_id'] ) || empty( $identity['content_item_id'] ) ) { return null; }
+        $siblings = self::records( $identity, Nova_Bridge_Suite_Stored_Layout_Language::sibling_locales( [ 'native_language' => $context ] ) );
+        $matches = [];
+        foreach ( $siblings as $id => $row ) {
+            if ( isset( $row['url_family'] ) || empty( $row['content_item_id'] ) || $row['content_item_id'] === $identity['content_item_id'] || 'publish' !== get_post_status( $id ) ) { continue; }
+            $native = $row['target']['native_language'] ?? [];
+            if ( 'polylang' !== ( $native['provider'] ?? '' ) || $context['code'] === $native['code'] || pll_get_post_language( $id ) !== $native['code'] ) { continue; }
+            $permalink = Nova_Bridge_Suite_Mapped_Content_Target::normalize_url( get_permalink( $id ) );
+            $source_home = Nova_Bridge_Suite_Stored_Layout_Language::language_home( $row['language'] );
+            if ( is_wp_error( $permalink ) || is_wp_error( $source_home ) || $permalink['origin'] !== $requested['origin'] ) { continue; }
+            $base = rtrim( $source_home, '/' ) . '/';
+            if ( 0 !== strpos( $permalink['identity'], $base ) ) { continue; }
+            $suffix = substr( $permalink['identity'], strlen( $base ) );
+            $bare = rtrim( get_option( 'home' ), '/' ) . '/' . $suffix;
+            if ( ! in_array( $requested['identity'], [ $bare, $permalink['identity'] ], true ) ) { continue; }
+            $translation = pll_get_post( $id, $context['code'] );
+            if ( $translation && ( pll_get_post_language( $translation ) !== $context['code'] || get_post_type( $translation ) !== get_post_type( $id ) || 'publish' !== get_post_status( $translation ) ) ) {
+                return self::group_error( 'The linked translation has no verified public permalink.' );
+            }
+            $matches[] = $translation ? get_permalink( $translation ) : rtrim( $context['home'], '/' ) . '/' . $suffix . '/';
+        }
+        $matches = array_values( array_unique( $matches ) );
+        return count( $matches ) > 1 ? self::group_error( 'The shared URL identifies conflicting translation destinations.' ) : ( $matches[0] ?? null );
+    }
+
     public static function post_id( array $content, array $configuration, string $source_language, bool $allow_demo_draft = false ) {
         if ( class_exists( 'Nova_WordPress_Weglot_Source_Writer' ) && Nova_WordPress_Weglot_Source_Writer::eligible( $content ) ) {
             $id = Nova_WordPress_Weglot_Source_Writer::lookup( $content, $configuration );
