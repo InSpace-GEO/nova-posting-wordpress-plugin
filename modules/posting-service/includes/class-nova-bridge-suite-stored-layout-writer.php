@@ -61,8 +61,8 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
         return Nova_WordPress_Environment::key( 'nova_layout_page_' . hash( 'sha256', $key ) );
     }
     /** Resolve a site-relative path without changing the authenticated snapshot. */
-    private static function target_url( $url, string $language = '', ?array &$network = null ) {
-        return Nova_Bridge_Suite_Stored_Layout_Language::delivery_url( $url, $language, $network );
+    private static function target_url( $url, array $content, ?array &$network = null ) {
+        return Nova_Bridge_Suite_Stored_Layout_Language::delivery_url( $url, $content['language'], $network, true, $content );
     }
     private static function decimal( $id ): bool { return is_string( $id ) && 1 === preg_match( '/^[1-9][0-9]{0,18}$/D', $id ); }
     private static function compare( string $a, string $b ): int { return strlen( $a ) <=> strlen( $b ) ?: strcmp( $a, $b ); }
@@ -96,7 +96,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
         return ! $post || 'trash' === $post->post_status;
     }
     private static function target( array $content, array $configuration, string $type, ?string &$demo_target_url = null, ?array &$network = null ): array {
-        $url = self::checked( self::target_url( $content['url'] ?? '', $content['language'], $network ) );
+        $url = self::checked( self::target_url( $content['url'] ?? '', $content, $network ) );
         $resource = 'post_type:' . $type;
         unset( $content['demo_target_url'] );
         $association = self::association( $content );
@@ -219,7 +219,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
                 $sources = $content['content'] ?? []; if ( ! is_array( $sources ) ) { self::fail( 'values', 'Direct delivery content must be a source object.' ); }
                 foreach ( [ 'url', 'page_type_frontend', 'language' ] as $name ) { $sources[$name] = $content[$name] ?? null; }
                 if ( isset( $local['article'] ) && in_array( 'url', array_column( $configuration['template']['mapping']['fields'], 'source_field' ), true ) ) {
-                    $sources['url'] = self::checked( Nova_Bridge_Suite_Stored_Layout_Language::delivery_url( $sources['url'], $content['language'] ) );
+                    $sources['url'] = self::checked( self::target_url( $sources['url'], $content ) );
                 }
                 $values = []; foreach ( $configuration['template']['mapping']['fields'] as $binding ) { if ( array_key_exists( $binding['source_field'], $sources ) && null !== $sources[$binding['source_field']] ) { $values[$binding['field_id']] = $sources[$binding['source_field']]; } }
             }

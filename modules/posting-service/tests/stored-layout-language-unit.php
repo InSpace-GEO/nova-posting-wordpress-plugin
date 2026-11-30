@@ -55,6 +55,19 @@ $links[91] = 'https://example.test/nl-nl/another-page/';
 bad( Language::delivery_url( '/nl-nl/story/', 'nl-NL' ), 'An unrelated homepage override cannot broaden the route' );
 $homes = $language_bases;
 unset( $fixture_options, $groups[90], $links[91] );
+$original_homes = $homes;
+$homes['de-de'] = 'https://example.test/de/';
+$network = null;
+check( Language::delivery_url( '/guide/story/', 'nl-BE', $network, true ) === 'https://example.test/nl-be/guide/story/', 'An unowned path keeps its full hierarchy under the Dutch language directory' );
+bad( Language::delivery_url( '/guide/story/', 'nl-BE' ), 'Primary references still require their explicit language path' );
+bad( Language::delivery_url( '/en/story/', 'nl-BE', $network, true ), 'An explicit English address cannot be reassigned to Dutch' );
+bad( Language::delivery_url( 'https://other.test/story/', 'nl-BE', $network, true ), 'A foreign origin cannot be repaired' );
+$homes = $original_homes;
+check( Language::delivery_url( '/story/', 'nl-BE', $network, true ) === 'https://example.test/nl-be/story/', 'A bare slug uses the content language even when the default language hides its prefix' );
+$grouped = [ 'url_family' => [ 'url_group_id' => '50', 'primary_url_id' => '100', 'primary_language' => 'en', 'primary_url' => '/en/story/' ] ];
+good( Language::delivery_url( '/nl-be/verhaal/', 'nl-BE', $network, true, $grouped ), 'A grouped translation retains its own localized slug' );
+bad( Language::delivery_url( '/story/', 'nl-BE', $network, true, $grouped ), 'A grouped translation must supply its own language path' );
+bad( Language::delivery_url( '/en/story/', 'nl-BE', $network, true, $grouped ), 'A grouped translation cannot take over the primary language path' );
 foreach ( [ ['https://example.test/new-service/','nl-NL'], ['https://example.test/en/new-service/','de-DE'], ['https://example.test/nl-be/new-service/','nl-NL'], ['https://example.test/nl-nl/new-service/','nl'], ['https://foreign.test/new-service/','de-DE'], ['https://example.test/?lang=nl-nl','nl-NL'], ['https://example.test/nl-nl/','nl-NL'] ] as $case ) {
     bad( Language::creation( 'post_type:page', $case[0], $case[1] ), 'Reject a foreign, ambiguous or malformed target' );
 }

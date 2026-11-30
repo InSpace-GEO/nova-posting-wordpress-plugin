@@ -82,7 +82,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Language {
         return $base;
     }
 
-    private static function context( string $language, string $type = '', ?string $url = null, bool $resolve_delivery_host = false ) {
+    private static function context( string $language, string $type = '', ?string $url = null, bool $resolve_delivery_host = false, bool $allow_missing_prefix = false, array $identity = [] ) {
         $provider = self::provider();
         $records = self::languages( $provider );
         if ( is_wp_error( $records ) ) { return $records; }
@@ -108,12 +108,43 @@ final class Nova_Bridge_Suite_Stored_Layout_Language {
             }
             $target = Nova_Bridge_Suite_Mapped_Content_Target::normalize_url( $url );
             if ( is_wp_error( $target ) || null !== parse_url( $url, PHP_URL_QUERY ) ) { return self::error( 'The delivery requires an exact native pretty permalink.' ); }
+            if ( $identity && 'polylang' === $provider ) {
+                $shared = Nova_Bridge_Suite_Translation_Source::shared_polylang_url( $identity, $context, $target );
+                if ( is_wp_error( $shared ) ) { return $shared; }
+                if ( $shared ) {
+                    $network = Nova_WordPress_Delivery_Host::network_route();
+                    foreach ( [ $url, $shared ] as $address ) {
+                        $verified = Nova_WordPress_Delivery_Host::verify_network_destination( $address, $network );
+                        if ( is_wp_error( $verified ) ) { return $verified; }
+                    }
+                    return self::context( $language, $type, $shared, true );
+                }
+            }
             // /en/ belongs to English even when the default language also owns the root of this host.
             $owners = [];
             foreach ( $homes as $candidate ) {
                 $home = $candidate['url'];
                 if ( $home['origin'] !== $target['origin'] || ( '/' !== $home['path'] && $home['path'] !== $target['path'] && 0 !== strpos( $target['path'], $home['path'] . '/' ) ) ) { continue; }
                 $owners[strlen( $home['path'] )][] = $candidate['code'];
+            }
+            if ( $allow_missing_prefix && 'polylang' === $provider && ( ! $owners || $owners[max( array_keys( $owners ) )] !== [ $context['code'] ] ) ) {
+                $site = Nova_Bridge_Suite_Mapped_Content_Target::normalize_url( self::site_home() );
+                $home = Nova_Bridge_Suite_Mapped_Content_Target::normalize_url( $context['home'] );
+                if ( ! is_wp_error( $site ) && $site['origin'] === $target['origin'] && $site['origin'] === $home['origin'] ) {
+                    $base = rtrim( $site['path'], '/' ) . '/';
+                    $relative = substr( $target['path'], strlen( $base ) );
+                    $explicit_language = in_array( explode( '/', $relative )[0], array_column( $records, 'code' ), true );
+                    if ( ! $explicit_language && ( ! $owners || max( array_keys( $owners ) ) === strlen( $site['path'] ) ) && 0 === strpos( $home['path'], $base ) && 0 === strpos( $target['path'], $base ) && '' !== $relative ) {
+                        $candidate = rtrim( $context['home'], '/' ) . '/' . substr( $target['path'], strlen( $base ) ) . ( '/' === substr( $url, -1 ) ? '/' : '' );
+                        $network = function_exists( 'is_multisite' ) && is_multisite() ? [ 'blog_id' => get_current_blog_id(), 'home' => $site['identity'] ] : null;
+                        foreach ( [ $url, $candidate ] as $address ) {
+                            $verified = Nova_WordPress_Delivery_Host::verify_network_destination( $address, $network );
+                            if ( is_wp_error( $verified ) ) { return $verified; }
+                        }
+                        // Recheck the complete candidate, including nested language homes, without another fallback.
+                        return self::context( $language, $type, $candidate, true );
+                    }
+                }
             }
             if ( ! $owners || $owners[max( array_keys( $owners ) )] !== [ $context['code'] ] ) { return self::error( 'The destination URL does not belong to the configured home for the requested language.' ); }
         }
@@ -191,7 +222,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Language {
         return is_string( $url ) && '' !== $url ? $url : self::error( 'WPML did not return a sample permalink.' );
     }
 
-    public static function delivery_url( $url, string $language, ?array &$network = null ) {
+    public static function delivery_url( $url, string $language, ?array &$network = null, bool $allow_missing_prefix = false, array $identity = [] ) {
         $network = null;
         // The native original uses WordPress storage, but its public URL belongs to the provider's
         // source language. WordPress's interface locale may be completely different.
@@ -209,7 +240,10 @@ final class Nova_Bridge_Suite_Stored_Layout_Language {
             $url = $parts['origin'] . ( '/' === $url[0] ? $url : rtrim( $installation['path'], '/' ) . '/' . $url );
         }
         if ( self::provider() !== 'core' ) {
-            $context = self::context( $language, '', $url, true );
+            // Every grouped item has its own intended URL. Preserve strict validation for those deliveries.
+            $context = isset( $identity['url_family'] )
+                ? self::context( $language, '', $url, true )
+                : self::context( $language, '', $url, true, $allow_missing_prefix, $identity );
             if ( is_wp_error( $context ) ) { return $context; }
             $url = $context['delivery_url'];
             if ( ! $relative ) { return $url; } // This URL was authorized by the provider's own home.

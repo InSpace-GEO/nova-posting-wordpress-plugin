@@ -63,8 +63,8 @@ final class Nova_Bridge_Suite_Owned_CPT_Writer {
         return $local;
     }
     /** Resolve a site-relative path without changing the authenticated snapshot. */
-    private static function target_url( $url, string $language = '', ?array &$network = null ) {
-        return Nova_Bridge_Suite_Stored_Layout_Language::delivery_url( $url, $language, $network );
+    private static function target_url( $url, array $content, ?array &$network = null ) {
+        return Nova_Bridge_Suite_Stored_Layout_Language::delivery_url( $url, $content['language'], $network, true, $content );
     }
     private static function creation( string $resource, string $url, string $language ) {
         return Nova_Bridge_Suite_Stored_Layout_Language::is_multilingual_post_provider()
@@ -73,7 +73,7 @@ final class Nova_Bridge_Suite_Owned_CPT_Writer {
     }
     private static function target( array $content, array $local, ?array &$network = null ): array {
         $association = self::assoc( $content ); $type = $local['routing']['post_type']; $resource = 'post_type:' . $type;
-        $url = self::checked( self::target_url( $content['url'] ?? '', $content['language'], $network ) );
+        $url = self::checked( self::target_url( $content['url'] ?? '', $content, $network ) );
         if ( $association ) {
             self::ownership( (int) ( $association['post_id'] ?? 0 ), $content );
             if ( ! in_array( $association['state'] ?? '', [ 'committed', 'retired' ], true ) || ( $association['content_item_id'] ?? '' ) !== $content['content_item_id'] || ( $association['template_id'] ?? '' ) !== ( $content['configuration']['id'] ?? null ) || ( $association['target']['target_url'] ?? '' ) !== self::checked( Nova_Bridge_Suite_Mapped_Content_Target::normalize_url( $url ) )['identity'] ) { self::fail( 'association', 'This URL belongs to a different or unfinished native operation.' ); }
