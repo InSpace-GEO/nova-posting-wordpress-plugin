@@ -328,7 +328,7 @@ final class Nova_Bridge_Suite_Recipe_Native_Adapter {
                     ? ( new WP_Block_Parser() )->parse( $checked )
                     : parse_blocks( (string) $post->post_content );
                 if ( 'gutenberg' === $this->builder && $discover_custom_html ) {
-                    $blueprint['document'] = Nova_Mapping_Gutenberg_HTML::capture( $blueprint['document'] );
+                    $blueprint['document'] = Nova_Mapping_Gutenberg_HTML::capture( $blueprint['document'], 'post' === ( $post->post_type ?? '' ) && class_exists( 'Brizy_Editor_Post' ) );
                 }
                 if ( 'gutenberg' === $this->builder && Nova_Mapping_Gutenberg_ACF::has_blocks( $blueprint['document'] ) ) { $blueprint['meta'] += Nova_Mapping_Gutenberg_ACF::capture_meta( $post_id ); }
             } elseif ( 'beaver' === $this->builder ) {

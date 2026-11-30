@@ -16,11 +16,11 @@ final class Nova_Mapping_Gutenberg_HTML {
         return 'core/html' === ( $block['blockName'] ?? '' ) || self::is_freeform( $block );
     }
 
-    public static function capture( array $blocks ): array {
+    public static function capture( array $blocks, bool $group_paragraphs = false ): array {
         foreach ( $blocks as &$block ) {
-            if ( ! empty( $block['innerBlocks'] ) ) { $block['innerBlocks'] = self::capture( $block['innerBlocks'] ); }
+            if ( ! empty( $block['innerBlocks'] ) ) { $block['innerBlocks'] = self::capture( $block['innerBlocks'], $group_paragraphs ); }
             if ( ! self::supports( $block ) ) { continue; }
-            try { $plan = self::plan( $block['innerHTML'], null === $block['blockName'] ); }
+            try { $plan = self::plan( $block['innerHTML'], null === $block['blockName'], $group_paragraphs ); }
             catch ( InvalidArgumentException $error ) {
                 if ( null !== $block['blockName'] ) { throw $error; }
                 continue; // An opaque legacy fragment must not prevent capturing its native siblings.
@@ -48,7 +48,7 @@ final class Nova_Mapping_Gutenberg_HTML {
 
     public static function fields( array $block, string $path, bool $protected, bool $element_omissions = true ): array {
         $fields = [];
-        $plan = self::plan( $block['innerHTML'], null === $block['blockName'] );
+        $plan = self::plan( $block['innerHTML'], null === $block['blockName'], self::grouped( $block ) );
         foreach ( $plan['fields'] as $key => $field ) {
             if ( $element_omissions ) {
                 $owner = $plan['owners'][$key] ?? null;
@@ -85,7 +85,14 @@ final class Nova_Mapping_Gutenberg_HTML {
             if ( ! empty( $block['innerBlocks'] ) ) { $block['innerBlocks'] = self::preview_blocks( $block['innerBlocks'], $path . '/innerBlocks' ); }
             if ( ! self::supports( $block ) ) { continue; }
             $html = $block['innerHTML']; $out = ''; $end = 0;
-            try { $spans = self::plan( $html, null === $block['blockName'] )['spans']; }
+            try {
+                $spans = self::plan( $html, null === $block['blockName'] )['spans'];
+                // Emit paragraph markers alongside legacy token markers so both saved revisions highlight.
+                foreach ( self::plan( $html, null === $block['blockName'], true )['paragraph_tags'] ?? [] as $start => $tag ) {
+                    $spans[$start] = $tag;
+                }
+                ksort( $spans, SORT_NUMERIC );
+            }
             catch ( InvalidArgumentException $ignored ) { continue; }
             if ( null === $block['blockName'] && ! $spans ) { continue; }
             foreach ( $spans as $start => $span ) {
@@ -110,9 +117,14 @@ final class Nova_Mapping_Gutenberg_HTML {
         return $blocks;
     }
 
-    private static function plan( string $html, bool $freeform ): array {
+    private static function grouped( array $block ): bool {
+        foreach ( array_keys( $block[self::SLOTS] ?? [] ) as $key ) { if ( preg_match( '/^p[0-9]+$/D', $key ) ) { return true; } }
+        return false;
+    }
+
+    private static function plan( string $html, bool $freeform, bool $group = false ): array {
         static $cache = [];
-        $hash = (int) $freeform . hash( 'sha256', $html );
+        $hash = (int) $freeform . (int) $group . hash( 'sha256', $html );
         if ( isset( $cache[$hash] ) ) { return $cache[$hash]; }
         if ( ! class_exists( 'WP_HTML_Processor' ) ) { throw new InvalidArgumentException( 'Custom HTML requires the WordPress HTML API.' ); }
         require_once __DIR__ . '/gutenberg-html-cursor.php';
@@ -171,7 +183,53 @@ final class Nova_Mapping_Gutenberg_HTML {
         }
         if ( count( $cache ) >= 64 ) { $cache = []; }
         $elements = self::elements( $html, $spans );
-        return $cache[$hash] = [ 'fields' => $fields, 'spans' => $spans ] + $elements;
+        $paragraph_tags = [];
+        if ( $group ) {
+            foreach ( $elements['ranges'] ?? [] as $owner => [ $start, $length ] ) {
+                if ( 0 !== strncasecmp( substr( $html, $start, 2 ), '<p', 2 ) ) { continue; }
+                $raw = substr( $html, $start, $length );
+                if ( ! preg_match( '~^<p(?:\s|>)~i', $raw ) || false === stripos( $raw, '<a' ) ) { continue; }
+                $tags = new Nova_Mapping_Otter_HTML_Tags( $raw );
+                $inner = $close = null; $linked = $prose = false; $in_link = false;
+                while ( $tags->next_token() ) {
+                    $name = $tags->get_tag();
+                    if ( null === $name ) {
+                        if ( '#text' !== $tags->get_token_type() ) { continue 2; }
+                        if ( ! $in_link && '' !== trim( $tags->get_modifiable_text() ) ) { $prose = true; }
+                        continue;
+                    }
+                    if ( 'P' === $name ) {
+                        [ $offset, $size ] = $tags->span();
+                        if ( $tags->is_tag_closer() ) { $close = $offset; }
+                        elseif ( null === $inner ) { $inner = $size; }
+                        else { continue 2; }
+                    } elseif ( 'A' === $name ) { $linked = true; $in_link = ! $tags->is_tag_closer(); }
+                    elseif ( ! in_array( $name, [ 'EM','STRONG','B','I','U','SPAN','BR','SUP','SUB' ], true ) ) { continue 2; }
+                }
+                if ( ! $linked || ! $prose || null === $inner || null === $close || preg_match( '/\[\/?[a-zA-Z_][^\]]*\]/', $raw ) ) { continue; }
+                // Only replace already-exposed prose. Paragraphs in forms or other protected markup have no such owner.
+                if ( ! in_array( $owner, $elements['owners'] ?? [], true ) ) { continue; }
+                $key = 'p' . $start;
+                foreach ( $spans as $position => $span ) {
+                    if ( $position < $start + $inner || $position >= $start + $close ) { continue; }
+                    foreach ( $span['attributes'] ?? [ $span['key'] ] as $child ) { unset( $fields[$child], $elements['owners'][$child] ); }
+                    unset( $spans[$position] );
+                }
+                $value = substr( $raw, $inner, $close - $inner );
+                $fields[$key] = [ 'kind' => 'body', 'format' => 'html', 'value' => $value, 'label' => self::label( 'body', strip_tags( $value ) ) ];
+                $elements['owners'][$key] = $owner;
+                $spans[$start + $inner] = [ 'kind' => 'paragraph', 'length' => $close - $inner, 'key' => $key ];
+                $paragraph_tags[$start] = [ 'kind' => 'attribute', 'length' => $inner, 'attributes' => [ $key ] ];
+            }
+            ksort( $spans, SORT_NUMERIC );
+            $ordered = [];
+            foreach ( $spans as $span ) {
+                if ( 'schema' === $span['kind'] ) { foreach ( $fields as $key => $field ) { if ( str_starts_with( $key, $span['prefix'] ) ) { $ordered[$key] = $field; } } continue; }
+                foreach ( $span['attributes'] ?? [ $span['key'] ] as $key ) { $ordered[$key] = $fields[$key]; }
+            }
+            $fields = $ordered;
+        }
+        return $cache[$hash] = [ 'fields' => $fields, 'spans' => $spans, 'paragraph_tags' => $paragraph_tags ] + $elements;
     }
 
     /** Locate the enclosing explicit HTML element for each mapped token. Ambiguous fragments
@@ -268,7 +326,7 @@ final class Nova_Mapping_Gutenberg_HTML {
             if ( ! empty( $block['innerBlocks'] ) ) { $block['innerBlocks'] = self::render_blocks( $block['innerBlocks'] ); }
             if ( ! isset( $block[self::SLOTS] ) || ! self::supports( $block ) ) { continue; }
             $source = $block['innerHTML']; $values = $block[self::SLOTS];
-            $plan = self::plan( $source, null === $block['blockName'] ); $out = ''; $end = 0;
+            $plan = self::plan( $source, null === $block['blockName'], self::grouped( $block ) ); $out = ''; $end = 0;
             $spans = $plan['spans'];
             $affected = [];
             foreach ( $block['nova_html_omissions'] ?? [] as $owner ) {
@@ -319,6 +377,15 @@ final class Nova_Mapping_Gutenberg_HTML {
     }
 
     private static function render_span( string $raw, array $span, array $values, array $fields ): string {
+        if ( 'paragraph' === $span['kind'] ) {
+            $value = $values[$span['key']] ?? null;
+            if ( null === $value || $raw === $value ) { return $raw; }
+            if ( preg_match( '/\[\/?[a-zA-Z_][^\]]*\]/', $value ) ) { throw new InvalidArgumentException( 'Shortcodes cannot be introduced into a mapped paragraph.' ); }
+            $value = trim( $value );
+            if ( preg_match( '~^<p>([\s\S]*)</p>$~iD', $value, $match ) ) { $value = $match[1]; }
+            if ( preg_match( '~</?(?!(?:a|em|strong|b|i|u|span|br|sup|sub)\b)[a-z]~i', $value ) || wp_kses_post( $value ) !== $value ) { throw new InvalidArgumentException( 'Use inline rich text inside this paragraph.' ); }
+            return $value;
+        }
         if ( 'schema' === $span['kind'] ) {
             $doc = Nova_Mapping_Gutenberg_Schema::project( $span['document'], '', 'Schema', static function ( $id ) use ( $values, $span ) {
                 return $values[$span['prefix'] . $id] ?? null;

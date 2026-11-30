@@ -36,6 +36,18 @@ final class Nova_Bridge_Suite_Recipe_Brizy {
         if ( empty( $layout['document']['items'] ) || empty( $layout['sections']['blocks'] ) || ! Nova_Bridge_Suite_Recipe_Native_Adapter::no_secrets( $layout ) ) {
             return $this->error( 'Save the reference in Brizy with a rendered section before mapping it.' );
         }
+        // Compiled block assets repeat large style manifests. Keep them losslessly inside the sealed layout.
+        if ( function_exists( 'gzdeflate' ) && function_exists( 'gzinflate' ) ) {
+            foreach ( $layout['sections']['blocks'] as $i => $block ) {
+                if ( ! isset( $block['assets'] ) ) { continue; }
+                $json = wp_json_encode( $block['assets'] );
+                if ( ! is_string( $json ) || strlen( $json ) < 8192 || strlen( $json ) > 8388608 ) { continue; }
+                $packed = gzdeflate( $json );
+                if ( false === $packed || strlen( $packed ) * 2 >= strlen( $json ) ) { continue; }
+                $layout['block_assets'][$i] = base64_encode( $packed );
+                unset( $layout['sections']['blocks'][$i]['assets'] );
+            }
+        }
         $seen = [];
         $this->discover( $layout, $layout['document']['items'], '/document/items', $seen );
         foreach ( $seen as $node => $count ) { if ( $count > 1 ) { unset( $layout['controls'][$node] ); } }
@@ -48,11 +60,11 @@ final class Nova_Bridge_Suite_Recipe_Brizy {
             if ( ! is_string( $node ) || ! preg_match( '/^[a-zA-Z0-9_-]{1,100}$/D', $node ) ) { continue; }
             $seen[$node] = 1 + ( $seen[$node] ?? 0 );
             $base = "$path/$index/value";
-            if ( in_array( $type, [ 'Section','Row','Column','Wrapper','Cloneable' ], true ) && is_array( $v['items'] ?? null ) ) {
+            if ( in_array( $type, [ 'Section','SectionItem','Row','Column','Wrapper','Cloneable','IconText' ], true ) && is_array( $v['items'] ?? null ) ) {
                 $this->discover( $layout, $v['items'], "$base/items", $seen );
                 continue;
             }
-            $key = [ 'RichText' => 'text', 'WPCustomShortcode' => 'shortcode' ][$type] ?? '';
+            $key = [ 'RichText' => 'text', 'Button' => 'text', 'WPCustomShortcode' => 'shortcode' ][$type] ?? '';
             if ( ! $key || ! is_string( $v[$key] ?? null ) ) { continue; }
             $source = $v[$key]; $faq = null;
             if ( 'shortcode' === $key ) {
@@ -63,7 +75,7 @@ final class Nova_Bridge_Suite_Recipe_Brizy {
                 if ( preg_match( '/\{\{|\[[a-z][\w-]*(?:\s|\])/i', $source ) ) { continue; }
                 $texts = array_column( Nova_Mapping_Brizy_Text::slots( $source ), 'text' );
             }
-            if ( ! $texts ) { continue; }
+            if ( ! $texts || ( 'Button' === $type && ( [ $source ] !== $texts || wp_strip_all_tags( $source ) !== $source ) ) ) { continue; }
             $matches = [];
             foreach ( $layout['sections']['blocks'] as $block => $section ) {
                 if ( ! str_contains( $section['html'] ?? '', $node ) ) { continue; }
@@ -72,6 +84,7 @@ final class Nova_Bridge_Suite_Recipe_Brizy {
             }
             if ( 1 !== count( $matches ) ) { continue; }
             $control = [ 'path' => "$base/$key", 'block' => $matches[0], 'original' => $texts, 'text' => $texts ];
+            if ( 'Button' === $type ) { $control['button'] = true; }
             if ( $faq ) { $control['faq'] = $faq; }
             $layout['controls'][$node] = $control;
         }
@@ -91,7 +104,8 @@ final class Nova_Bridge_Suite_Recipe_Brizy {
                     }
                 }
             } else {
-                foreach ( $control['text'] as $i => $value ) { $add( "/controls/$id/text/$i", $value, 'text', 'text', $i, 'text' ); }
+                $part = empty( $control['button'] ) ? 'text' : 'button';
+                foreach ( $control['text'] as $i => $value ) { $add( "/controls/$id/text/$i", $value, 'button' === $part ? 'button_text' : 'text', 'text', $i, $part ); }
             }
         }
         return $fields;
@@ -146,6 +160,12 @@ final class Nova_Bridge_Suite_Recipe_Brizy {
         return [ 'native_document' => $preview_layout['document'], 'writer_payload' => [ 'brizy' => $layout ], 'preview_html' => $preview, 'warnings' => [], 'summary' => [ 'builder' => 'brizy' ] ];
     }
     private function materialize( array $layout, int $id ) {
+        foreach ( $layout['block_assets'] ?? [] as $i => $packed ) {
+            $bytes = base64_decode( $packed, true );
+            $json = false !== $bytes && function_exists( 'gzinflate' ) ? gzinflate( $bytes, 8388608 ) : false;
+            if ( ! is_string( $json ) || null === ( $assets = json_decode( $json, true ) ) ) { return $this->error( 'The captured Brizy assets could not be restored.' ); }
+            $layout['sections']['blocks'][$i]['assets'] = $assets;
+        }
         $removed = [];
         foreach ( $layout['controls'] as $node => $control ) {
             $values = $control['text'];
@@ -174,7 +194,7 @@ final class Nova_Bridge_Suite_Recipe_Brizy {
             $html = isset( $control['faq'] ) ? substr_replace( $html, $values[0], $slots[0]['start'], $slots[0]['length'] ) : Nova_Mapping_Brizy_Text::replace( $html, $slots, $values );
             unset( $html );
             $source = Nova_Bridge_Suite_Recipe_Engine::get( $layout, $control['path'] );
-            $new = isset( $control['faq'] ) ? $values[0] : Nova_Mapping_Brizy_Text::replace( $source, Nova_Mapping_Brizy_Text::slots( $source ), $values );
+            $new = isset( $control['faq'] ) || ! empty( $control['button'] ) ? $values[0] : Nova_Mapping_Brizy_Text::replace( $source, Nova_Mapping_Brizy_Text::slots( $source ), $values );
             Nova_Bridge_Suite_Recipe_Engine::put( $layout, $control['path'], $new );
         }
         foreach ( $removed as $path ) {
