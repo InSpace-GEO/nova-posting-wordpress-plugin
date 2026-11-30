@@ -1,5 +1,5 @@
 === NOVA WordPress Plugin ===
-Stable tag: 1.13.1
+Stable tag: 1.13.2
 Requires at least: 6.9
 Requires PHP: 8.0
 License: Proprietary
@@ -10,6 +10,10 @@ Map existing layouts and publish NOVA deliveries to WordPress. Includes optional
 Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge Suite before activating the new plugin. Open Settings > NOVA Settings to configure layouts, the connection and optional modules.
 
 == Changelog ==
+
+= 1.13.2 =
+* Layout capture finds nested Brizy widgets and highlights their mapped fields in the preview.
+* Newly captured Gutenberg Custom HTML paragraphs containing links can be mapped as a single rich-text field or omitted individually.
 
 = 1.13.1 =
 * Polylang can use the content language when a delivery is missing its language directory. Translations sharing a NOVA URL can use the permalink of their linked WordPress translation. Items in a URL group continue to use their individual localized URLs.
