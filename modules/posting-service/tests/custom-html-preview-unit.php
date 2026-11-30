@@ -70,6 +70,19 @@ check( $result['native_document'] === '<h1>Keep heading</h1><ul><li>One</li></ul
 $recipe['omissions'] = [ [ 'target' => '/document/0' ] ];
 check( is_wp_error( Nova_Bridge_Suite_Recipe_Engine::validate( $recipe ) ), 'Older fragment-wide removal requires reselection.' );
 
+$grouped = [ 'document' => Nova_Mapping_Gutenberg_HTML::capture( parse_blocks( $markup ), true ) ];
+$group_fields = array_column( $adapter->fields( $grouped ), null, 'value' );
+$paragraph = $group_fields['Remove <a href="/go">nested link</a>.'];
+check( 'html' === $paragraph['format'] && ! isset( $group_fields['nested link'], $group_fields['/go'] ), 'A newly grouped paragraph retains its inline anchor and trailing prose as one field.' );
+$recipe['blueprint'] = $grouped;
+$recipe['omissions'] = [ [ 'target' => $paragraph['node_target'] ] ];
+check( ok( Nova_Bridge_Suite_Recipe_Engine::compile( $recipe, [], 'omit-linked-p' ) )['native_document'] === str_replace( '<p>Remove <a href="/go">nested link</a>.</p>', '', $markup ), 'Removing the paragraph removes its link and trailing punctuation together.' );
+$article = '<!-- wp:html --><p>See <a href="/guide">the guide</a> for details.</p><p>Keep this paragraph.</p><!-- /wp:html -->';
+$recipe['blueprint'] = [ 'document' => Nova_Mapping_Gutenberg_HTML::capture( parse_blocks( $article ), true ) ];
+$article_fields = array_column( $adapter->fields( $recipe['blueprint'] ), null, 'value' );
+$recipe['omissions'] = [ [ 'target' => $article_fields['See <a href="/guide">the guide</a> for details.']['node_target'] ] ];
+check( ok( Nova_Bridge_Suite_Recipe_Engine::compile( $recipe, [], 'omit-linked-custom-html' ) )['native_document'] === '<!-- wp:html --><p>Keep this paragraph.</p><!-- /wp:html -->', 'A single Custom HTML article omits the linked sentence including its suffix.' );
+
 $html = '<style>.hero{color:teal}</style><section><h2>Course</h2><p>Overview</p></section>' . $schema;
 $named = '<!-- wp:html -->' . $html . '<!-- /wp:html -->';
 $recipe['blueprint'] = [ 'document' => Nova_Mapping_Gutenberg_HTML::capture( parse_blocks( $named ) ) ];
