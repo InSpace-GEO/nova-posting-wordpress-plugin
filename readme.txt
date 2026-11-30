@@ -1,5 +1,5 @@
 === NOVA WordPress Plugin ===
-Stable tag: 1.13.2
+Stable tag: 1.13.3
 Requires at least: 6.9
 Requires PHP: 8.0
 License: Proprietary
@@ -10,6 +10,10 @@ Map existing layouts and publish NOVA deliveries to WordPress. Includes optional
 Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge Suite before activating the new plugin. Open Settings > NOVA Settings to configure layouts, the connection and optional modules.
 
 == Changelog ==
+
+= 1.13.3 =
+* Fresh Brizy captures group formatted paragraph text into one field, expose button destinations, and support mapping picture widgets and column backgrounds. Existing saved text-fragment mappings keep their original targets.
+* Omit a captured paragraph, button or picture from new pages, or remove a background while keeping its column.
 
 = 1.13.2 =
 * Layout capture finds nested Brizy widgets and highlights their mapped fields in the preview.
