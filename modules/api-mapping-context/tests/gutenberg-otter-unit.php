@@ -100,3 +100,27 @@ $output = parse_blocks( $intro['writer_payload']['native_document'] );
 recipe_assert( array_column( $output[1]['innerBlocks'][3]['innerBlocks'], 'innerHTML' ) === [ '<p>First <em>paragraph</em>.</p>', '<p>Second paragraph.</p>' ], 'Preserve the supplied introduction paragraphs and inline formatting' );
 $recipe['bindings'][3]['id'] = 'nova_role_custom_1234567890abcdef';
 recipe_assert( is_wp_error( Nova_Bridge_Suite_Recipe_Engine::compile( $recipe, $values, 'inline-custom' ) ), 'Unrelated paragraph roles retain the inline constraint' );
+
+$table = '<!-- wp:table --><figure class="wp-block-table"><table><tbody><tr><td>Sample</td></tr></tbody></table></figure><!-- /wp:table -->';
+$source = '<!-- wp:paragraph --><p>Body</p><!-- /wp:paragraph --><!-- wp:group --><div class="wp-block-group">' . $table . $table . '</div><!-- /wp:group -->';
+$native = [ 'document' => parse_blocks( $source ), 'meta' => [], 'template' => '' ];
+$fields = $gutenberg->fields( $native );
+recipe_assert( array_column( $fields, 'kind' ) === [ 'body', 'reference_table', 'reference_table' ], 'List both native reference tables separately' );
+$preview = serialize_blocks( Nova_Mapping_Gutenberg_Otter::preview( $native['document'] ) );
+foreach ( array_slice( $fields, 1 ) as $field ) {
+    recipe_assert( $field['manual_purpose'] && [] === $field['roles'] && substr_count( $preview, $field['locator']['marker'] ) === 1, 'Table has a unique preview marker and no content purposes' );
+    recipe_assert( is_wp_error( $gutenberg->validate_binding( $native, $field ) ), 'Table cannot receive an editorial binding' );
+}
+$recipe = [ 'format' => 'nova-layout-recipe/v1', 'builder' => 'gutenberg', 'mode' => 'static', 'blueprint' => $native, 'regions' => [], 'bindings' => [
+    [ 'id' => 'nova_role_rich_text_1234567890abcdef', 'source' => '/body', 'target' => $fields[0]['target'], 'format' => 'html', 'required' => true ],
+] ];
+$article = [ 'body' => '<p>New body</p><table><tbody><tr><td>Article table</td></tr></tbody></table>' ];
+foreach ( [ 0, 1, 2 ] as $remove ) {
+    $recipe['omissions'] = array_map( static fn( $f ) => [ 'target' => $f['node_target'] ], array_slice( $fields, 1, $remove ) );
+    $result = recipe_ok( Nova_Bridge_Suite_Recipe_Engine::compile( $recipe, $article, 'reference-tables' ), 'Compile selected table omissions' );
+    $draft = recipe_ok( $gutenberg->write_draft( $result['writer_payload'], [ 'title' => 'Reference table test' ] ), 'Write selected table omissions' );
+    $written = get_post( $draft['post_id'] )->post_content;
+    recipe_assert( substr_count( $written, $table ) === 2 - $remove && substr_count( $written, 'Article table' ) === 1 && ! str_contains( $written, 'data-nova-preview-fields' ), 'Preserve every unselected reference table and the incoming article table' );
+}
+$native['document'][1]['attrs']['templateLock'] = 'all';
+recipe_assert( array_column( $gutenberg->fields( $native ), 'kind' ) === [ 'body' ], 'Locked reference tables cannot be omitted' );
