@@ -112,5 +112,13 @@ check( $term_design['blueprint']['taxonomy'] === 'product_cat' && $term_result['
 $acf_schema = [];
 rejected( Nova_Bridge_Suite_Recipe_Engine::compile( $term_design['recipe_preset'], $term_design['sample'], 'acf-schema-absent' ), 409, 'Removing the installed schema bypassed native validation.' );
 $acf_schema = $baseline_schema; $acf_values = $baseline_values;
+$acf_schema = [ 'meta_description' => af( 'meta_description', 'textarea' ), 'body' => af( 'body', 'wysiwyg' ) ];
+$meta_design = Nova_Bridge_Suite_Recipe_ACF::design( 'page' );
+$adapter = new Nova_Bridge_Suite_Recipe_ACF();
+foreach ( $meta_design['fields'] as $field ) {
+    check( $field['format'] === 'html' && $field['allowed_formats'] === [ 'html', 'text' ], 'Native rich fields retain HTML and offer plain-text purposes.' );
+    check( true === $adapter->validate_binding( $meta_design['blueprint'], [ 'target' => $field['target'], 'format' => 'text' ] ), 'A plain-text purpose validates against the captured native field.' );
+}
+$acf_schema = $baseline_schema;
 check( $writes === $before_native && $acf_writes === $before_field_writes, 'ACF design, review or translation wrote native posts/fields.' );
 echo 'PASS ' . ( $checks - $baseline_checks ) . " focused ACF recipe checks (plus the registered API baseline).\n";

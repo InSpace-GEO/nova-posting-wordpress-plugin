@@ -79,19 +79,19 @@ final class Nova_Bridge_Suite_Translation_Writer {
     public static function language_home( $locale ) {
         $context = self::selection( (string) $locale );
         if ( ! is_array( $context ) ) { return $context; }
-        $url = self::translated_url( $context, trailingslashit( get_option( 'home', home_url( '/' ) ) ) );
+        $url = self::translated_url( $context, trailingslashit( Nova_WordPress_Delivery_Host::site_home() ) );
         return is_wp_error( $url ) ? $url : $url['identity'];
     }
 
     public static function delivery_url( $url, $locale ) {
         $context = self::selection( (string) $locale, true );
         if ( ! is_array( $context ) ) { return $context; }
-        $home = trailingslashit( get_option( 'home', home_url( '/' ) ) );
+        $home = trailingslashit( Nova_WordPress_Delivery_Host::site_home() );
         $base = self::translated_url( $context, $home );
         if ( is_wp_error( $base ) ) { return $base; }
         if ( ! is_string( $url ) || '' === $url || 0 === strpos( $url, '//' ) || false !== strpbrk( $url, '?#' ) ) { return self::error( 'url', 'A canonical translated URL is required.' ); }
         if ( ! preg_match( '#^[a-z][a-z0-9+.-]*:#i', $url ) ) {
-            $site = Nova_Bridge_Suite_Mapped_Content_Target::normalize_url( get_option( 'home', home_url( '/' ) ) );
+            $site = Nova_Bridge_Suite_Mapped_Content_Target::normalize_url( Nova_WordPress_Delivery_Host::site_home() );
             if ( is_wp_error( $site ) ) { return $site; }
             $url = $base['origin'] . ( '/' === $url[0] ? $url : rtrim( $site['path'], '/' ) . '/' . $url );
         }
@@ -117,7 +117,7 @@ final class Nova_Bridge_Suite_Translation_Writer {
                 return self::error( 'url', 'A different configured language owns the requested URL.' );
             }
         }
-        return $target['identity'];
+        return Nova_WordPress_Delivery_Host::verify_network_destination( $target['identity'], Nova_WordPress_Delivery_Host::network_route() );
     }
 
     public static function source_permalink( WP_Post $post ) {

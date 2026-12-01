@@ -71,7 +71,7 @@ final class Nova_Bridge_Suite_Mapped_Content_Target {
         return [ 'origin' => $origin, 'path' => $path, 'identity' => $identity ];
     }
     private static function site_home() {
-        return Nova_WordPress_Delivery_Host::routing_home( get_option( 'home', home_url( '/' ) ) );
+        return Nova_WordPress_Delivery_Host::site_home();
     }
 
     private static function owned_url( $url, ?string $language_home = null ) {

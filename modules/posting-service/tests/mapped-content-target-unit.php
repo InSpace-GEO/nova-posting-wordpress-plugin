@@ -85,6 +85,11 @@ good( Target::creation( 'post_type:post', 'https://site.example/sub/blog/new-pos
 require_once dirname( __DIR__ ) . '/includes/class-nova-bridge-suite-stored-layout-language.php';
 $post_url = Nova_Bridge_Suite_Stored_Layout_Language::delivery_url( '/sub/blog/new-post/', 'nl-NL', $network_route );
 check( $post_url === 'https://site.example/sub/blog/new-post/', 'The relative delivery uses the native HTTPS root.' );
+check( Nova_WordPress_Delivery_Host::expand_site_path( '/sub/blog/new-post/' ) === $post_url, 'Legacy writers use the same verified root.' );
+bad( Nova_WordPress_Delivery_Host::expand_site_path( '/sub/%64e/article/' ), 'foreign_target_url' );
+require_once dirname( __DIR__ ) . '/includes/class-nova-wordpress-taxonomy-route.php';
+check( Nova_WordPress_Taxonomy_Route::url( '/sub/example/', 'product_cat' ) === 'https://site.example/sub/product-category/example', 'A category uses its registered base on the verified HTTPS home.' );
+bad( Nova_WordPress_Taxonomy_Route::url( '/sub/de/example/', 'product_cat' ), 'foreign_target_url' );
 check( $network_route === [ 'blog_id' => 1, 'home' => 'https://site.example/sub/' ], 'New plans pin the verified HTTPS home and network site.' );
 $options['home'] = 'https://site.example/sub';
 check( Nova_WordPress_Delivery_Host::network_route() === null && Nova_WordPress_Delivery_Host::network_route( true ) === $network_route, 'An HTTPS correction preserves the pinned route on retry, and new HTTPS plans keep their existing behavior.' );

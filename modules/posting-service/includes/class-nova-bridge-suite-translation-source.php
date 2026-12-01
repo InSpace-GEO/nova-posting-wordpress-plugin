@@ -2,6 +2,8 @@
 /** Resolve a translated delivery's local source from the retained NOVA URL identity. */
 defined( 'ABSPATH' ) || exit;
 
+require_once __DIR__ . '/class-nova-wordpress-delivery-host.php';
+
 final class Nova_Bridge_Suite_Translation_Source {
     private static function language( $value ): string {
         return is_string( $value ) ? strtolower( str_replace( '_', '-', trim( $value ) ) ) : '';
@@ -123,7 +125,7 @@ final class Nova_Bridge_Suite_Translation_Source {
             $base = rtrim( $source_home, '/' ) . '/';
             if ( 0 !== strpos( $permalink['identity'], $base ) ) { continue; }
             $suffix = substr( $permalink['identity'], strlen( $base ) );
-            $bare = rtrim( get_option( 'home' ), '/' ) . '/' . $suffix;
+            $bare = rtrim( Nova_WordPress_Delivery_Host::site_home(), '/' ) . '/' . $suffix;
             if ( ! in_array( $requested['identity'], [ $bare, $permalink['identity'] ], true ) ) { continue; }
             $translation = pll_get_post( $id, $context['code'] );
             if ( $translation && ( pll_get_post_language( $translation ) !== $context['code'] || get_post_type( $translation ) !== get_post_type( $id ) || 'publish' !== get_post_status( $translation ) ) ) {
