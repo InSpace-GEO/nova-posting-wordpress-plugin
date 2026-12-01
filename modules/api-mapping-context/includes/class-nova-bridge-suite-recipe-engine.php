@@ -150,13 +150,13 @@ final class Nova_Bridge_Suite_Recipe_Engine {
         if ( method_exists( $adapter, 'validate_plan_scope' ) ) { $native_bindings = array_values( array_filter( $bindings, static function ( $binding ) { return ! Nova_Bridge_Suite_Recipe_Native_Media::is_native_post( $binding['target'] ); } ) ); self::checked( $adapter->validate_plan_scope( $native, $native_bindings, $regions ) ); }
     }
     /** Omitted elements are whole native nodes that a saved layout leaves out of every generated page. */
-    public static function omission_targets( $omissions ): array {
+    public static function omission_targets( $omissions, string $builder = '' ): array {
         if ( ! self::list_array( $omissions ) || count( $omissions ) > 200 ) { self::fail( 'List at most 200 removed elements.' ); }
         $targets = [];
         foreach ( $omissions as $omission ) {
             if ( ! is_array( $omission ) || array_diff( array_keys( $omission ), [ 'target', 'label' ] ) || ! is_string( $omission['target'] ?? null ) ) { self::fail( 'Each removed element names its native element.' ); }
             self::metadata( $omission ); $parts = self::parts( $omission['target'] );
-            if ( count( $parts ) < 2 || ( ! ctype_digit( (string) end( $parts ) ) && ! self::acf_value_pointer( $omission['target'] ) ) ) { self::fail( 'Only an element inside the layout can be removed.' ); }
+            if ( count( $parts ) < 2 || ( ! ctype_digit( (string) end( $parts ) ) && ! self::acf_value_pointer( $omission['target'] ) && ! ( 'acf' === $builder && 'document' === $parts[0] ) ) ) { self::fail( 'Only an element inside the layout can be removed.' ); }
             $targets[] = $omission['target'];
         }
         if ( count( array_unique( $targets ) ) !== count( $targets ) ) { self::fail( 'An element can be removed only once.' ); }
@@ -166,9 +166,9 @@ final class Nova_Bridge_Suite_Recipe_Engine {
         return (bool) preg_match( '~^/document/[0-9]+(?:/innerBlocks/[0-9]+)*/attrs/data/[a-zA-Z0-9_]+$~D', $path );
     }
     private static function validate_omissions( array $recipe, $adapter ): void {
-        $targets = self::omission_targets( $recipe['omissions'] );
+        $targets = self::omission_targets( $recipe['omissions'], $recipe['builder'] );
         if ( ! $targets ) { return; }
-        if ( 'static' !== $recipe['mode'] || in_array( $recipe['builder'], [ 'core', 'acf' ], true ) || ! is_callable( [ $adapter, 'describe' ] ) ) { self::fail( 'Removing elements needs a fixed builder layout.' ); }
+        if ( 'static' !== $recipe['mode'] || 'core' === $recipe['builder'] || ! is_callable( [ $adapter, 'describe' ] ) ) { self::fail( 'Removing elements needs a fixed builder layout.' ); }
         $description = self::checked( $adapter->describe( $recipe['blueprint'] ) );
         self::check_omission_fields( $description['fields'] ?? [], $targets, array_column( $recipe['bindings'] ?? [], 'target' ) );
         self::checked( $adapter->validate_blueprint( self::apply_omissions( $recipe['blueprint'], $targets, $adapter ) ) );
@@ -198,9 +198,15 @@ final class Nova_Bridge_Suite_Recipe_Engine {
     }
     public static function apply_omissions( array $native, array $targets, $adapter ): array {
         // Clear field values at their captured indexes before any section or block is removed.
-        $values = array_filter( $targets, [ self::class, 'acf_value_pointer' ] );
+        $acf_fields = [];
+        if ( $targets && $adapter instanceof Nova_Bridge_Suite_Recipe_ACF ) {
+            $acf_fields = array_column( $adapter->describe( $native )['fields'], null, 'target' );
+        }
+        $values = array_filter( $targets, static function ( $path ) use ( $acf_fields ) {
+            return isset( $acf_fields[$path] ) || self::acf_value_pointer( $path );
+        } );
         if ( $values ) {
-            $fields = array_column( $adapter->fields( $native ), null, 'target' );
+            $fields = $acf_fields ?: array_column( $adapter->fields( $native ), null, 'target' );
             foreach ( $values as $path ) {
                 if ( empty( $fields[$path]['can_omit_value'] ) ) { self::fail( 'The selected ACF field cannot be left empty.' ); }
                 $native = self::checked( $adapter->bind( $native, $fields[$path], '' ) );
@@ -403,7 +409,7 @@ final class Nova_Bridge_Suite_Recipe_Engine {
             $normalized = self::checked( self::normalize( $content ) ); $adapter = self::checked( self::adapter( $recipe['builder'] ) );
             $state = [ 'warnings' => $normalized['_normalization_warnings'] ?? [], 'regions' => [], 'bindings' => 0, 'instances' => 0, 'generated_bytes' => 0 ];
             $native = self::compile_scope( $recipe['blueprint'], $recipe['bindings'] ?? [], $recipe['regions'] ?? [], $normalized, $adapter, $seed, [], $state, 0 );
-            $removed = self::omission_targets( $recipe['omissions'] ?? [] );
+            $removed = self::omission_targets( $recipe['omissions'] ?? [], $recipe['builder'] );
             if ( ! empty( $state['vacant'] ) && 'static' === $recipe['mode'] && ! in_array( $recipe['builder'], [ 'core', 'acf' ], true ) && is_callable( [ $adapter, 'describe' ] ) ) {
                 // Optional fields left empty take their element (and any container left showing nothing) with them.
                 $description = self::checked( $adapter->describe( $recipe['blueprint'] ) );
