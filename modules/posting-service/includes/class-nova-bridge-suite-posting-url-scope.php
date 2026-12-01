@@ -77,7 +77,7 @@ final class Nova_Bridge_Suite_Posting_Url_Scope {
                 $target = $provider::delivery_url( $target, $language );
                 if ( is_wp_error( $target ) ) { return $target; }
             } else {
-                $home = self::url( $route['home'] ?? get_option( 'home', home_url( '/' ) ) );
+                $home = self::url( $route['home'] ?? Nova_WordPress_Delivery_Host::site_home() );
                 if ( is_wp_error( $home ) ) { return $home; }
                 $target = $home['origin'] . ( '/' === $target[0] ? $target : rtrim( $home['path'], '/' ) . '/' . $target );
             }
@@ -88,7 +88,7 @@ final class Nova_Bridge_Suite_Posting_Url_Scope {
     }
 
     private static function canonical_for_route( $url, string $language, ?array $route ) {
-        $home = $route['home'] ?? get_option( 'home', home_url( '/' ) );
+        $home = $route['home'] ?? Nova_WordPress_Delivery_Host::site_home();
         $canonical = Nova_WordPress_Delivery_Host::canonicalize( $url, $home );
         if ( $canonical === $url || ! $route ) { return $canonical; }
         // Let the provider protect hosts explicitly assigned to a different language.
@@ -132,7 +132,7 @@ final class Nova_Bridge_Suite_Posting_Url_Scope {
         if ( empty( $connection['url_scope_enabled'] ) ) { return true; }
         $route = self::language_route( $language );
         if ( is_wp_error( $route ) ) { return $route; }
-        $home_value = $route['home'] ?? get_option( 'home', home_url( '/' ) );
+        $home_value = $route['home'] ?? Nova_WordPress_Delivery_Host::site_home();
         $home = self::url( $home_value );
         if ( is_wp_error( $home ) ) { return $home; }
         $url = self::destination( $target, $language, $route );

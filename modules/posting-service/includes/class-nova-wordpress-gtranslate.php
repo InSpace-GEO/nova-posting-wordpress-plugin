@@ -4,6 +4,8 @@ defined( 'ABSPATH' ) || exit;
 
 require_once __DIR__ . '/class-nova-wordpress-localized-post-storage.php';
 
+require_once __DIR__ . '/class-nova-wordpress-delivery-host.php';
+
 final class Nova_WordPress_GTranslate {
     use Nova_WordPress_Localized_Post_Storage;
     public const META_PREFIX = '_nova_gtranslate_i18n_';
@@ -40,7 +42,7 @@ final class Nova_WordPress_GTranslate {
 
     public static function url( string $original, string $code ): string {
         if ( self::matches_source( $code ) ) { return $original; }
-        $home = trailingslashit( get_option( 'home' ) );
+        $home = trailingslashit( Nova_WordPress_Delivery_Host::site_home() );
         if ( ! isset( self::catalog()['languages'][$code] ) || ! str_starts_with( trailingslashit( $original ), $home ) ) { return ''; }
         return $home . $code . '/' . substr( $original, strlen( $home ) );
     }

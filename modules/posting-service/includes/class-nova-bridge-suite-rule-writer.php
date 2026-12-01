@@ -91,6 +91,8 @@ final class Nova_Bridge_Suite_Rule_Writer {
         if ( ! is_string( $language ) || '' === $language || ( Nova_WordPress_GTranslate::active() ? ! Nova_WordPress_GTranslate::matches_source( $language ) : strtolower( explode( '-', str_replace( '_', '-', $language ) )[0] ) !== strtolower( explode( '-', str_replace( '_', '-', get_locale() ) )[0] ) ) ) { self::fail( 'locale', 'The delivery language does not match this WordPress site. Local rules do not choose a multilingual destination automatically.' ); }
         if ( ! is_string( $content['url'] ?? null ) || ! in_array( $profile['post_type'], [ 'page', 'post' ], true ) ) { self::fail( 'url', 'The initial delivery route supports canonical WordPress pages and posts with a simple slug permalink.' ); }
         $content['url'] = Nova_Bridge_Suite_Posting_Url_Scope::canonical_site_url( $content['url'], $language );
+        $content['url'] = Nova_WordPress_Delivery_Host::expand_site_path( $content['url'] );
+        if ( is_wp_error( $content['url'] ) ) { self::fail( 'url_origin', $content['url']->get_error_message() ); }
         $identity = self::origin_path( $content['url'] ); $home = self::origin_path( home_url( '/' ) );
         if ( $identity[0] !== $home[0] || strpos( $identity[1], $home[1] . '/' ) !== 0 ) { self::fail( 'url_origin', 'The delivery URL must belong to this WordPress origin and installation path.' ); }
         $relative = substr( $identity[1], strlen( $home[1] ) + 1 );

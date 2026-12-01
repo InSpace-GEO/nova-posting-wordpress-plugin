@@ -74,4 +74,17 @@ $sample['fields'][ $sources['/document/matrix/0/title'] ] = 'Back';
 $compiled = Nova_Bridge_Suite_Recipe_Engine::compile( $captured['recipe_preset'], $sample, 'acf-row-omission' );
 check( count( $compiled['native_document']['matrix'] ) === 2 && ! isset( $compiled['vacated'] ), 'A row with one filled field was removed.' );
 
+$acf_schema['date'] = af( 'date', 'date_picker' );
+$acf_values[11][$acf_schema['date']['key']] = '20190906';
+$captured = design( 'acf', 'static', 'post_type:page', 11 );
+$recipe = $captured['recipe_preset'];
+$recipe['bindings'] = array_values( array_filter( $recipe['bindings'], static fn( $binding ) => '/document/date' !== $binding['target'] ) );
+$compiled = Nova_Bridge_Suite_Recipe_Engine::compile( $recipe, $captured['sample'], 'keep-date' );
+check( ! is_wp_error( $compiled ) && '20190906' === $compiled['native_document']['date'], 'An unassigned date should retain the reference value.' );
+$recipe['omissions'] = [ [ 'target' => '/document/date' ] ];
+$compiled = Nova_Bridge_Suite_Recipe_Engine::compile( $recipe, $captured['sample'], 'omit-date' );
+check( ! is_wp_error( $compiled ) && '' === $compiled['native_document']['date'], 'An explicitly omitted date should compile empty.' );
+$recipe['omissions'] = [ [ 'target' => '/document/matrix/0/acf_fc_layout' ] ];
+check( is_wp_error( Nova_Bridge_Suite_Recipe_Engine::validate( $recipe ) ), 'Layout selectors must remain protected.' );
+
 echo 'PASS ' . ( $checks - $baseline_checks ) . " ACF row omission checks\n";

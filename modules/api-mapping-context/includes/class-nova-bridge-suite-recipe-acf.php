@@ -154,7 +154,7 @@ final class Nova_Bridge_Suite_Recipe_ACF {
                 continue;
             }
             $writable = $can_edit && in_array( $type, [ 'text', 'textarea', 'wysiwyg', 'email', 'url', 'oembed', 'number', 'range', 'true_false', 'color_picker', 'date_picker', 'date_time_picker', 'time_picker', 'select', 'radio', 'button_group' ], true ) && empty( $field['multiple'] );
-            $fields[] = [ 'target' => $target, 'label' => $title, 'format' => self::format( $field ), 'kind' => $type, 'writable' => $writable, 'protected' => ! $writable, 'value' => $value, 'sample' => $writable ? self::sample_value( $field, $value ) : $value, 'required' => ! empty( $field['required'] ), 'instructions' => $field['instructions'] ?? '', 'choices' => $field['choices'] ?? [], 'constraints' => self::constraints( $field ) ];
+            $fields[] = [ 'target' => $target, 'label' => $title, 'format' => self::format( $field ), 'kind' => $type, 'writable' => $writable, 'protected' => ! $writable, 'can_omit_value' => $fixed && $writable && empty( $field['required'] ) && empty( $field['min_length'] ) && in_array( $type, [ 'text', 'textarea', 'wysiwyg', 'email', 'url', 'oembed', 'date_picker', 'date_time_picker', 'time_picker' ], true ), 'value' => $value, 'sample' => $writable ? self::sample_value( $field, $value ) : $value, 'required' => ! empty( $field['required'] ), 'instructions' => $field['instructions'] ?? '', 'choices' => $field['choices'] ?? [], 'constraints' => self::constraints( $field ) ] + ( in_array( $type, [ 'textarea', 'wysiwyg' ], true ) ? [ 'allowed_formats' => [ 'html', 'text' ] ] : [] );
         }
     }
     /**
@@ -366,7 +366,7 @@ final class Nova_Bridge_Suite_Recipe_ACF {
     public function validate_binding( array $native, array $binding, array $scope = [] ) {
         $found = false; $value = Nova_Bridge_Suite_Recipe_Engine::get( $native, $binding['target'], $found );
         if ( ! $found || is_array( $value ) || preg_match( '~(?:^|/)acf_fc_layout$~', $binding['target'] ) ) { return self::error( 'Bind a declared scalar ACF field; layout selectors and complete parent objects are protected.' ); }
-        foreach ( $this->scope_description( $native, $scope )['fields'] as $field ) { if ( $field['target'] === $binding['target'] && $field['writable'] && $field['format'] === ( $binding['format'] ?? '' ) ) { return true; } }
+        foreach ( $this->scope_description( $native, $scope )['fields'] as $field ) { if ( $field['target'] === $binding['target'] && $field['writable'] && in_array( $binding['format'] ?? '', $field['allowed_formats'] ?? [ $field['format'] ], true ) ) { return true; } }
         return self::error( 'The chosen ACF field is protected, undeclared or has a different native value format.' );
     }
     public function validate_region( array $native, array $region, array $scope = [] ) {

@@ -3,6 +3,25 @@
 defined( 'ABSPATH' ) || exit;
 
 final class Nova_WordPress_Delivery_Host {
+    public static function site_home() {
+        $home = get_option( 'home', '' );
+        return is_string( $home ) && '' !== $home ? self::routing_home( $home ) : home_url( '/' );
+    }
+
+    /** Expand a site-root path for writers that otherwise validate an absolute destination. */
+    public static function expand_site_path( string $url ) {
+        if ( '/' !== substr( $url, 0, 1 ) || '//' === substr( $url, 0, 2 ) ) { return $url; }
+        $home = Nova_Bridge_Suite_Mapped_Content_Target::normalize_url( self::site_home() );
+        if ( is_wp_error( $home ) ) { return $home; }
+        $address = $home['origin'] . $url;
+        $target = Nova_Bridge_Suite_Mapped_Content_Target::normalize_url( $address );
+        if ( is_wp_error( $target ) ) { return $target; }
+        if ( '/' !== $home['path'] && $target['path'] !== $home['path'] && 0 !== strpos( $target['path'], $home['path'] . '/' ) ) {
+            return new WP_Error( 'nova_mapped_foreign_target_url', 'This URL does not belong to the connected WordPress site.' );
+        }
+        return self::verify_network_destination( $address, self::network_route() );
+    }
+
     /** Use WordPress's effective HTTPS scheme only for the same configured site root. */
     public static function routing_home( $home ) {
         return self::effective_https_home( $home ) ?? $home;

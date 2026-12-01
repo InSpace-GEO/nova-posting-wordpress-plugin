@@ -31,11 +31,6 @@ final class Nova_Bridge_Suite_Stored_Layout_Language {
         return is_string( $locale ) ? str_replace( '_', '-', '' === $locale ? 'en_US' : $locale ) : self::error( 'The native WordPress locale is unavailable.' );
     }
 
-    private static function site_home(): string {
-        $home = get_option( 'home', '' );
-        return is_string( $home ) && '' !== $home ? Nova_WordPress_Delivery_Host::routing_home( $home ) : home_url( '/' );
-    }
-
     /** These homes come exclusively from the active plugin. A delivery cannot authorize its own domain. */
     private static function languages( string $provider ) {
         $languages = [];
@@ -59,7 +54,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Language {
                 $locale = $record['default_locale'] ?? '';
                 if ( '' === $locale && is_callable( [ $sitepress, 'get_locale' ] ) ) { $locale = $sitepress->get_locale( $code ); }
                 // A switcher's url may point at the current article. Convert the installation home instead.
-                $home = is_callable( [ $sitepress, 'language_url' ] ) ? $sitepress->language_url( $code, true ) : apply_filters( 'wpml_permalink', rtrim( self::site_home(), '/' ) . '/', $code );
+                $home = is_callable( [ $sitepress, 'language_url' ] ) ? $sitepress->language_url( $code, true ) : apply_filters( 'wpml_permalink', rtrim( Nova_WordPress_Delivery_Host::site_home(), '/' ) . '/', $code );
                 $languages[] = [ 'code' => $code, 'locale' => $locale, 'home' => $home ];
             }
         }
@@ -128,7 +123,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Language {
                 $owners[strlen( $home['path'] )][] = $candidate['code'];
             }
             if ( $allow_missing_prefix && 'polylang' === $provider && ( ! $owners || $owners[max( array_keys( $owners ) )] !== [ $context['code'] ] ) ) {
-                $site = Nova_Bridge_Suite_Mapped_Content_Target::normalize_url( self::site_home() );
+                $site = Nova_Bridge_Suite_Mapped_Content_Target::normalize_url( Nova_WordPress_Delivery_Host::site_home() );
                 $home = Nova_Bridge_Suite_Mapped_Content_Target::normalize_url( $context['home'] );
                 if ( ! is_wp_error( $site ) && $site['origin'] === $target['origin'] && $site['origin'] === $home['origin'] ) {
                     $base = rtrim( $site['path'], '/' ) . '/';
@@ -158,7 +153,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Language {
     }
 
     public static function language_home( string $language ) {
-        if ( 'core' === self::provider() ) { return self::site_home(); }
+        if ( 'core' === self::provider() ) { return Nova_WordPress_Delivery_Host::site_home(); }
         $context = self::context( $language );
         return is_wp_error( $context ) ? $context : $context['home'];
     }
@@ -185,7 +180,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Language {
         if ( 'core' === $provider ) { return true; }
         $records = self::languages( $provider );
         if ( is_wp_error( $records ) || ! $records ) { return false; }
-        $home = wp_parse_url( self::site_home() );
+        $home = wp_parse_url( Nova_WordPress_Delivery_Host::site_home() );
         foreach ( $records as $record ) {
             $url = is_string( $record['home'] ) ? wp_parse_url( $record['home'] ) : null;
             if ( ! is_array( $url ) || empty( $url['host'] ) || isset( $url['query'] ) || rtrim( $url['path'] ?? '', '/' ) !== rtrim( $home['path'] ?? '', '/' ) ) { return false; }
@@ -235,7 +230,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Language {
             $home = self::language_home( $language );
             if ( is_wp_error( $home ) ) { return $home; }
             $parts = Nova_Bridge_Suite_Mapped_Content_Target::normalize_url( $home );
-            $installation = Nova_Bridge_Suite_Mapped_Content_Target::normalize_url( self::site_home() );
+            $installation = Nova_Bridge_Suite_Mapped_Content_Target::normalize_url( Nova_WordPress_Delivery_Host::site_home() );
             if ( is_wp_error( $parts ) || is_wp_error( $installation ) ) { return self::error( 'The native home URL is unavailable.' ); }
             $url = $parts['origin'] . ( '/' === $url[0] ? $url : rtrim( $installation['path'], '/' ) . '/' . $url );
         }
@@ -248,7 +243,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Language {
             $url = $context['delivery_url'];
             if ( ! $relative ) { return $url; } // This URL was authorized by the provider's own home.
         } else {
-            $url = Nova_WordPress_Delivery_Host::canonicalize( $url, self::site_home() );
+            $url = Nova_WordPress_Delivery_Host::canonicalize( $url, Nova_WordPress_Delivery_Host::site_home() );
         }
         $network = Nova_WordPress_Delivery_Host::network_route();
         return Nova_WordPress_Delivery_Host::verify_network_destination( $url, $network );

@@ -4,6 +4,7 @@ require_once __DIR__ . '/class-nova-bridge-suite-publication-policy.php';
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 require_once dirname( __DIR__, 3 ) . '/includes/class-nova-wordpress-meta-permission.php';
 require_once __DIR__ . '/class-nova-wordpress-environment.php';
+require_once __DIR__ . '/class-nova-wordpress-delivery-host.php';
 
 final class Nova_Bridge_Suite_Writer_Failure extends RuntimeException {
     public $reason;
@@ -198,6 +199,8 @@ final class Nova_Bridge_Suite_Mapped_Writer {
     }
 
     private static function url_slug( string $url ): string {
+        $url = Nova_WordPress_Delivery_Host::expand_site_path( $url );
+        if ( is_wp_error( $url ) ) { self::fail( 'slug', $url->get_error_message() ); }
         $parts = parse_url( $url ); $home = parse_url( home_url( '/' ) );
         if ( ! is_array( $parts ) || ! is_array( $home ) || ! in_array( $parts['scheme'] ?? '', [ 'http', 'https' ], true ) || strtolower( $parts['host'] ?? '' ) !== strtolower( $home['host'] ?? '' ) || ( $parts['port'] ?? null ) !== ( $home['port'] ?? null ) || isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['query'] ) || isset( $parts['fragment'] ) ) { self::fail( 'slug', 'The mapped delivery URL must be an unambiguous URL on this WordPress site.' ); }
         $slug = basename( rtrim( $parts['path'] ?? '', '/' ) );

@@ -43,7 +43,7 @@ final class Nova_Bridge_Suite_Static_Term_Writer {
         $payload = $compiled['writer_payload'] ?? [];
         if ( ! is_array( $payload ) || ! is_string( $payload['name'] ?? null ) || '' === trim( sanitize_text_field( $payload['name'] ) ) || array_diff( array_keys( $payload ), [ 'name', 'description', 'content_below_products' ] ) ) { return self::error( 'payload_scope', 'The compiled category contains unsupported destinations.' ); }
         $plan = [ 'format' => self::FORMAT, 'operation_id' => $context['operation_id'], 'configuration' => $configuration, 'identity' => array_intersect_key( $snapshot, array_flip( [ 'site_id', 'client_id', 'domain_id', 'url_id', 'content_item_id', 'content_item_version_id', 'version_number', 'url', 'language', 'page_type_frontend', 'source_sha256', 'configuration' ] ) ), 'target' => $policy['target'], 'payload' => $payload, 'profile_context' => [ 'profile_id' => $record['id'], 'revision' => $record['revision'] ] ];
-        $plan['plan_digest'] = self::digest( $plan ); return $plan;
+        return self::seal_plan( $plan );
     }
     private static function category_plan( array $snapshot, array $configuration, array $context ) {
         if ( ! Nova_Bridge_Suite_Posting_Protocol::uuid( $context['operation_id'] ?? null ) || ( $context['site_id'] ?? '' ) !== $snapshot['site_id']
@@ -70,13 +70,23 @@ final class Nova_Bridge_Suite_Static_Term_Writer {
             'identity' => array_intersect_key( $snapshot, array_flip( [ 'site_id', 'client_id', 'domain_id', 'url_id', 'content_item_id', 'content_item_version_id', 'version_number', 'url', 'language', 'page_type_frontend', 'source_sha256', 'configuration' ] ) ),
             'target' => $policy['target'], 'target_id' => $id, 'payload' => $payload, 'profile_context' => $profile_context,
             'before' => Nova_Bridge_Suite_Category_Recipe::selected_values( $before, $payload ) ];
+        return self::seal_plan( $plan );
+    }
+    private static function seal_plan( array $plan ) {
+        $network = Nova_WordPress_Delivery_Host::network_route();
+        if ( $network ) {
+            $verified = Nova_WordPress_Delivery_Host::verify_network_destination( $plan['target']['target_url'], $network );
+            if ( is_wp_error( $verified ) ) { return $verified; }
+            $plan['network_https_route'] = $network;
+        }
         $plan['plan_digest'] = self::digest( $plan );
         return $plan;
     }
     private static function validate_plan( array $plan, string $operation ) {
         $unsigned = $plan; unset( $unsigned['plan_digest'] );
         if ( ( $plan['format'] ?? '' ) !== self::FORMAT || $operation !== ( $plan['operation_id'] ?? null ) || ! hash_equals( self::digest( $unsigned ), (string) ( $plan['plan_digest'] ?? '' ) ) ) { return self::error( 'plan_identity', 'The retained native plan or operation identity changed.' ); }
-        return Nova_Bridge_Suite_Static_Recipe_Adapter::validate_profile( $plan['identity'], $plan['configuration'] );
+        $verified = Nova_WordPress_Delivery_Host::verify_network_plan( $plan );
+        return is_wp_error( $verified ) ? $verified : Nova_Bridge_Suite_Static_Recipe_Adapter::validate_profile( $plan['identity'], $plan['configuration'] );
     }
     private static function receipt( array $plan, int $id ): array {
         $taxonomy = self::taxonomy( $plan );
