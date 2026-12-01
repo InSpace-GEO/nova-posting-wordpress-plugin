@@ -1,5 +1,5 @@
 === NOVA WordPress Plugin ===
-Stable tag: 1.13.3
+Stable tag: 1.13.4
 Requires at least: 6.9
 Requires PHP: 8.0
 License: Proprietary
@@ -10,6 +10,10 @@ Map existing layouts and publish NOVA deliveries to WordPress. Includes optional
 Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge Suite before activating the new plugin. Open Settings > NOVA Settings to configure layouts, the connection and optional modules.
 
 == Changelog ==
+
+= 1.13.4 =
+* Fresh Brizy captures let you map a complete paragraph beside a list and remove one bullet or the entire list independently.
+* Rich-text mappings can retain article formatting in Brizy and Gutenberg Custom HTML paragraphs. Brizy supports enclosing section omission, removes icons with omitted checklist items, and skips fully empty mapped FAQ rows.
 
 = 1.13.3 =
 * Fresh Brizy captures group formatted paragraph text into one field, expose button destinations, and support mapping picture widgets and column backgrounds. Existing saved text-fragment mappings keep their original targets.

@@ -801,7 +801,7 @@ final class Nova_Bridge_Suite_Recipe_Native_Adapter {
         foreach ( $this->fields( $native ) as $field ) {
             $format = $binding['format'] ?? 'text';
             $heading = in_array( $field['kind'], [ 'heading', 'question' ], true ) || ( 'divi5' === $this->builder && self::heading_html( (string) $field['value'] ) );
-            if ( ! empty( $field['writable'] ) && ( $binding['target'] ?? '' ) === $field['target'] && ( $format === $field['format'] || $heading && 'html' === $format ) ) { return true; }
+            if ( ! empty( $field['writable'] ) && ( $binding['target'] ?? '' ) === $field['target'] && ( $format === $field['format'] || ( $heading || ! empty( $field['paragraph_body'] ) ) && 'html' === $format ) ) { return true; }
         }
         return Nova_Bridge_Suite_Recipe_Builders::error( 'binding', 'Choose an exposed native editorial value with its declared format.' );
     }
@@ -818,6 +818,20 @@ final class Nova_Bridge_Suite_Recipe_Native_Adapter {
         $target = $binding['target'];
         if ( 'gutenberg' === $this->builder ) {
             foreach ( $this->fields( $native ) as $field ) {
+                if ( $field['target'] === $target && ! empty( $field['paragraph_body'] ) && 'html' === $binding['format'] &&
+                    ( ! empty( $binding['paragraph_body'] ) || preg_match( '/^nova_role_(rich_text|intro)_[a-f0-9]{16}$/D', $binding['id'] ?? '' ) || 'text' === $field['format'] ) ) {
+                    if ( preg_match( '/\[\/?[a-zA-Z_][^\]]*\]|<!--\s*\/?wp:/i', $value ) ) { return Nova_Bridge_Suite_Recipe_Builders::error( 'binding', 'Use literal HTML for the mapped body.' ); }
+                    $block_path = dirname( dirname( $target ) );
+                    $block = Nova_Bridge_Suite_Recipe_Engine::get( $native, $block_path );
+                    if ( preg_match( '~<(?:p|h[1-6]|ul|ol|table|blockquote|figure|div|hr|pre|section)\b~i', $value ) ) {
+                        $block['nova_body_slots'][basename( $target )] = true;
+                    } else {
+                        $block['nova_inline_slots'][basename( $target )] = true;
+                    }
+                    Nova_Bridge_Suite_Recipe_Engine::put( $native, $block_path, $block );
+                    Nova_Bridge_Suite_Recipe_Engine::put( $native, $target, wp_kses_post( $value ) );
+                    return $native;
+                }
                 if ( $field['target'] === $target && Nova_Mapping_Gutenberg_Otter::is_block( (string) ( $field['element_type'] ?? '' ) ) ) {
                     $path = $field['node_target'];
                     $block = Nova_Bridge_Suite_Recipe_Engine::get( $native, $path );

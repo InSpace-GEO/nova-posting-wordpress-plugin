@@ -274,9 +274,10 @@
 			var widget = unique( document, 'main .brz-root__container [data-brz-custom-id="' + locator.node_id + '"]' );
 			if ( ! widget || widget.closest( 'nav,header,footer,aside' ) ) { return null; }
 			var part, textRange;
-			if ( locator.part === 'paragraph' ) {
+			if ( [ 'paragraph', 'prose', 'list item' ].includes( locator.part ) ) {
 				var richText = unique( widget, '[data-brz-translate-text]' );
-				var paragraphs = richText && Array.from( richText.querySelectorAll( 'p,h1,h2,h3,h4,h5,h6' ) ).filter( function ( p ) { return p.textContent.trim(); } );
+				var selector = 'paragraph' === locator.part ? 'p,h1,h2,h3,h4,h5,h6' : 'p,h1,h2,h3,h4,h5,h6,li';
+				var paragraphs = richText && Array.from( richText.querySelectorAll( selector ) ).filter( function ( p ) { return p.textContent.trim(); } );
 				part = paragraphs && paragraphs[locator.index];
 				if ( part && normalizeText( part.textContent ) !== normalizeText( item.current_value ) ) { return null; }
 			} else if ( locator.part === 'link' ) {

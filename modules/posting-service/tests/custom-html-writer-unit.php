@@ -93,6 +93,18 @@ check( str_contains( $encoded, '\u003C' ) && ! str_contains( $encoded, 'alert(1)
 $bad_url = $adapter->bind( $blueprint, [ 'target' => $indexed['/old/']['target'], 'format' => 'url' ], 'javascript:alert(1)' );
 check( is_wp_error( $adapter->finalize( $bad_url, 'unsafe-url' ) ), 'Dangerous link schemes are rejected.' );
 echo "Custom HTML capture, writer create/update, markup preservation and JSON-LD checks passed.\n";
+$reference->post_content = '<!-- wp:html --><p>Body field</p><p>Keep this paragraph</p><!-- /wp:html -->';
+$posts[901] = $reference;
+$bp = ok( $adapter->capture( 901 ) )['blueprint'];
+$indexed = array_column( $adapter->fields( $bp ), null, 'value' );
+$record = html_record( $bp, [ 'Body field' => '' ], $indexed );
+$record['recipe']['bindings'][0]['format'] = 'html';
+$record['recipe']['bindings'][0]['id'] = 'nova_role_rich_text_aaaaaaaaaaaaaaaa';
+$draft = ok( Nova_Bridge_Suite_Stored_Layout::from_recipe( $record ) );
+$body = '<h2>Section</h2><p><a href="/detail/">Link</a></p><ol><li>Number</li></ol><table><tbody><tr><td>Cell</td></tr></tbody></table>';
+$values = [ Nova_Bridge_Suite_Writing_Adapter::field_id( '/title' ) => 'Blog', Nova_Bridge_Suite_Writing_Adapter::field_id( $indexed['Body field']['target'] ) => $body ];
+$compiled = ok( Nova_Bridge_Suite_Stored_Layout::compile( $draft, $values, 'blog-body' ) );
+check( $compiled['writer_payload']['native_document'] === str_replace( '<p>Body field</p>', $body, $reference->post_content ), 'Posting must preserve structural body HTML inside a captured Custom HTML block.' );
 $rows = [];
 $pairs = [];
 for ( $i = 1; $i <= 6; $i++ ) {

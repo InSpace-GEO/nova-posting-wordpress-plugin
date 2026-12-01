@@ -172,7 +172,9 @@ final class Nova_Bridge_Suite_Stored_Recipe_Layout {
                 $label = isset( $binding['label'] ) && '' !== trim( $binding['label'] ) ? $binding['label'] : $field['label'];
                 $draft['fields'][$path] = [ 'mode' => 'adapt', 'source_path' => '', 'required' => ! empty( $binding['required'] ) || Nova_Bridge_Suite_Recipe_Native_Media::TITLE === $path, 'instructions' => $binding['instructions'] ?? '', 'description' => [ 'label' => $label, 'purpose' => 'Content for ' . $label . ( empty( $binding['source'] ) ? '.' : ', described by ' . $binding['source'] . '.' ), 'value_type' => $value_type, 'constraints' => [] ] ];
                 $draft['target_descriptors'][$path] = [ 'path' => $path, 'builder' => $builder ];
-                if ( 'gutenberg' === $builder && 'core/paragraph' === ( $field['element_type'] ?? '' ) && preg_match( '/^nova_role_(rich_text|intro)_[a-f0-9]{16}$/D', $binding['id'] ?? '', $role ) ) {
+                $body_field = 'gutenberg' === $builder && 'core/paragraph' === ( $field['element_type'] ?? '' );
+                if ( 'html' === $binding['format'] && ( ! empty( $field['paragraph_body'] ) || 'brizy' === $builder && in_array( 'html', $field['allowed_formats'] ?? [], true ) ) ) { $body_field = true; }
+                if ( $body_field && preg_match( '/^nova_role_(rich_text|intro)_[a-f0-9]{16}$/D', $binding['id'] ?? '', $role ) ) {
                     $draft['target_descriptors'][$path]['paragraph_body'] = true;
                     if ( 'rich_text' === $role[1] ) {
                         $draft['source_hints'][$path] = [ 'content' ];
