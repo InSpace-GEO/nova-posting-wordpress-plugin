@@ -42,6 +42,14 @@ if ( '<p class="intro">Our <strong>old</strong> <span>introduction.</span></p>' 
     throw new RuntimeException( 'A saved fragment binding lost its original pointer.' );
 }
 require_once dirname( __DIR__ ) . '/adapters/brizy-image.php';
+$mixed = '<p>Part <a href="/detail/">two</a> and three.</p><ul><li><b>One:</b> first</li><li><b>Two:</b> second</li></ul>';
+$compiled = '<div data-brz-custom-id="mixed">' . $mixed . '</div>';
+$grouped = Nova_Mapping_Brizy_Text::compiled_groups( $compiled, 'mixed', true );
+if ( array_column( $grouped, 'text' ) !== [ 'Part two and three.', 'One: first', 'Two: second' ] || empty( $grouped[0]['body'] ) ||
+    Nova_Mapping_Brizy_Text::replace( $compiled, $grouped, [], [ 1 => true ] ) !== str_replace( '<li><b>One:</b> first</li>', '', $compiled ) ||
+    Nova_Mapping_Brizy_Text::replace( $compiled, $grouped, [ '<p>Mapped</p>' ], [], [ true ], [ 1 => true ] ) !== '<div data-brz-custom-id="mixed"><p>Mapped</p></div>' ) {
+    throw new RuntimeException( 'Paragraph, list and list-item operations must respect their own element boundaries.' );
+}
 $source = '<p class="lead">Sample body</p><ul><li>Keep this list</li></ul>';
 $body_slots = Nova_Mapping_Brizy_Text::body_slots( $source, Nova_Mapping_Brizy_Text::slots( $source ), false );
 $parts = [ '<h2>Heading</h2>', '<p><a href="/detail/">Link</a></p>', '<ol><li>First</li></ol>', '<table><tbody><tr><td>Cell</td></tr></tbody></table>' ];

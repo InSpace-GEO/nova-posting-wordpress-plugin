@@ -82,15 +82,29 @@ final class Nova_Mapping_Brizy_Text {
     }
 
     /** Keep a paragraph's native opening tag. Group only verified inline text, never embedded widgets. */
-    public static function paragraphs( string $html, array $slots, bool $partial = false ): array {
+    public static function paragraphs( string $html, array $slots, bool $partial = false, bool $lists = false ): array {
         if ( ! $slots ) { return []; }
         $tags = new Nova_Mapping_Otter_HTML_Tags( $html );
-        $groups = []; $start = null; $next = 0;
+        $groups = []; $start = null; $next = 0; $list = null;
         while ( $tags->next_token() ) {
             $tag = $tags->get_tag();
-            if ( ! in_array( $tag, [ 'P','H1','H2','H3','H4','H5','H6' ], true ) ) { continue; }
+            if ( $lists && in_array( $tag, [ 'UL', 'OL' ], true ) ) {
+                [ $offset, $length ] = $tags->span();
+                if ( ! $tags->is_tag_closer() ) {
+                    if ( null !== $list ) { return []; }
+                    $list = [ $offset, count( $groups ) ];
+                } elseif ( null !== $list ) {
+                    for ( $i = $list[1]; $i < count( $groups ); ++$i ) {
+                        $groups[$i]['list'] = [ $list[0], $offset + $length - $list[0] ];
+                        $groups[$i]['list_index'] = $list[1];
+                    }
+                    $list = null;
+                }
+                continue;
+            }
+            if ( ! in_array( $tag, [ 'P','H1','H2','H3','H4','H5','H6' ], true ) && ! ( $lists && 'LI' === $tag ) ) { continue; }
             [ $offset, $length ] = $tags->span();
-            if ( ! $tags->is_tag_closer() ) { $outer = $offset; $start = $offset + $length; continue; }
+            if ( ! $tags->is_tag_closer() ) { if ( $lists && null !== $start ) { return []; } $outer = $offset; $start = $offset + $length; continue; }
             if ( $partial && null !== $start ) { while ( isset( $slots[$next] ) && $slots[$next]['start'] < $start ) { ++$next; } }
             if ( null === $start || $next >= count( $slots ) || $slots[$next]['start'] < $start || $slots[$next]['start'] >= $offset ) { $start = null; continue; }
             $first = $next;
@@ -100,14 +114,29 @@ final class Nova_Mapping_Brizy_Text {
             // Retain a sole leaf's surrounding span, even when other paragraphs need grouping.
             $groups[] = 1 === $next - $first ? $slots[$first] : [ 'text' => html_entity_decode( strip_tags( $inner ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ), 'start' => $start, 'length' => $offset - $start ];
             $groups[count( $groups ) - 1]['element'] = [ $outer, $offset + $length - $outer ];
+            if ( $lists ) { $groups[count( $groups ) - 1]['tag'] = $tag; }
             $start = null;
         }
         return $partial || $next === count( $slots ) ? $groups : [];
     }
 
+    /** Locate list and paragraph spans relative to the compiled section. */
+    public static function compiled_groups( string $html, string $node, bool $lists ): array {
+        if ( ! $lists ) { return self::paragraphs( $html, self::slots( $html, $node ) ); }
+        if ( null === self::without_widget( $html, $node, $range ) ) { return []; }
+        $widget = substr( $html, $range[0], $range[1] - $range[0] );
+        $groups = self::body_slots( $widget, self::slots( $widget, $node ), true, true );
+        foreach ( $groups as &$group ) {
+            $group['start'] += $range[0];
+            $group['element'][0] += $range[0];
+            if ( isset( $group['list'] ) ) { $group['list'][0] += $range[0]; }
+        }
+        return $groups;
+    }
+
     /** A legacy leaf owns its paragraph only if it accounts for the complete editable text. */
-    public static function body_slots( string $html, array $slots, bool $grouped ): array {
-        $groups = self::paragraphs( $html, $slots, ! $grouped );
+    public static function body_slots( string $html, array $slots, bool $grouped, bool $lists = false ): array {
+        $groups = self::paragraphs( $html, $slots, ! $grouped, $lists );
         if ( $grouped ) { $slots = $groups; }
         $indexes = array_flip( array_column( $slots, 'start' ) );
         foreach ( $groups as $group ) {
@@ -136,8 +165,12 @@ final class Nova_Mapping_Brizy_Text {
         return null === $found || null === $replacement ? $found : $tags->get_updated_html();
     }
 
-    public static function replace( string $html, array $slots, array $values, array $omitted = [], array $bodies = [] ): string {
+    public static function replace( string $html, array $slots, array $values, array $omitted = [], array $bodies = [], array $removed_lists = [] ): string {
         foreach ( array_reverse( $slots, true ) as $index => $slot ) {
+            if ( isset( $slot['list_index'], $removed_lists[$slot['list_index']] ) ) {
+                if ( $index === $slot['list_index'] ) { $html = substr_replace( $html, '', ...$slot['list'] ); }
+                continue;
+            }
             if ( isset( $omitted[$index] ) && isset( $slot['element'] ) ) {
                 $html = substr_replace( $html, '', ...$slot['element'] );
             } elseif ( isset( $bodies[$index], $slot['element'] ) ) {

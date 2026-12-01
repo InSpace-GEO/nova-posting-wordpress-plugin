@@ -103,12 +103,14 @@ final class Nova_Bridge_Suite_Recipe_Brizy {
                     $control['url'] = $v['linkExternal'];
                 }
             } elseif ( 'RichText' === $type ) {
-                $groups = Nova_Mapping_Brizy_Text::paragraphs( $source, Nova_Mapping_Brizy_Text::slots( $source ) );
-                if ( $groups && ( count( $groups ) > 1 || count( $groups ) < count( $texts ) ) ) {
-                    $compiled_groups = Nova_Mapping_Brizy_Text::paragraphs( $compiled, Nova_Mapping_Brizy_Text::slots( $compiled, $node ) );
+                $lists = (bool) preg_match( '~<(?:ul|ol)\b~i', $source );
+                $groups = Nova_Mapping_Brizy_Text::paragraphs( $source, Nova_Mapping_Brizy_Text::slots( $source ), false, $lists );
+                if ( $groups && ( $lists || count( $groups ) > 1 || count( $groups ) < count( $texts ) ) ) {
+                    $compiled_groups = Nova_Mapping_Brizy_Text::compiled_groups( $compiled, $node, $lists );
                     $group_text = array_column( $groups, 'text' );
-                    if ( $group_text === array_column( $compiled_groups, 'text' ) ) {
+                    if ( $group_text === array_column( $compiled_groups, 'text' ) && array_column( $groups, 'tag' ) === array_column( $compiled_groups, 'tag' ) && array_column( $groups, 'list_index' ) === array_column( $compiled_groups, 'list_index' ) ) {
                         $control['paragraphs'] = true;
+                        if ( $lists ) { $control['list_items'] = true; }
                         $control['text'] = $control['original'] = $group_text;
                     }
                 }
@@ -146,10 +148,14 @@ final class Nova_Bridge_Suite_Recipe_Brizy {
             } else {
                 $part = ! empty( $control['button'] ) ? 'button' : ( empty( $control['paragraphs'] ) ? 'text' : 'paragraph' );
                 $source = (string) Nova_Bridge_Suite_Recipe_Engine::get( $layout, $control['path'] );
-                $body_slots = 'button' === $part ? [] : Nova_Mapping_Brizy_Text::body_slots( $source, Nova_Mapping_Brizy_Text::slots( $source ), 'paragraph' === $part );
+                $body_slots = 'button' === $part ? [] : Nova_Mapping_Brizy_Text::body_slots( $source, Nova_Mapping_Brizy_Text::slots( $source ), 'paragraph' === $part, ! empty( $control['list_items'] ) );
                 foreach ( $control['text'] as $i => $value ) {
                     if ( isset( $control['omitted'][$i] ) ) { continue; }
-                    $add( "/controls/$id/text/$i", $value, 'button' === $part ? 'button_text' : 'text', 'text', $i, $part );
+                    $locator = ! empty( $control['list_items'] ) ? ( 'LI' === $body_slots[$i]['tag'] ? 'list item' : 'prose' ) : $part;
+                    $add( "/controls/$id/text/$i", $value, 'button' === $part ? 'button_text' : 'text', 'text', $i, $locator );
+                    if ( isset( $body_slots[$i]['list_index'] ) ) {
+                        $fields[count( $fields ) - 1]['section_scopes'][] = [ 'label' => 'List', 'target' => $control['node_target'] . '/html_elements/' . ( count( $control['text'] ) + $body_slots[$i]['list_index'] ) ];
+                    }
                     if ( ! empty( $body_slots[$i]['body'] ) ) { $fields[count( $fields ) - 1]['allowed_formats'] = [ 'text', 'html' ]; }
                     if ( 'paragraph' === $part && count( $control['text'] ) > 1 ) {
                         $fields[count( $fields ) - 1]['node_target'] = $control['node_target'] . '/html_elements/' . $i;
@@ -166,6 +172,17 @@ final class Nova_Bridge_Suite_Recipe_Brizy {
         foreach ( $layout['controls'] as &$control ) {
             if ( empty( $control['paragraphs'] ) || dirname( $target ) !== $control['node_target'] . '/html_elements' ) { continue; }
             $index = (int) basename( $target );
+            if ( ! empty( $control['list_items'] ) && $index >= count( $control['text'] ) ) {
+                $source = Nova_Bridge_Suite_Recipe_Engine::get( $layout, $control['path'] );
+                $slots = Nova_Mapping_Brizy_Text::paragraphs( $source, Nova_Mapping_Brizy_Text::slots( $source ), false, true );
+                $first = $index - count( $control['text'] );
+                if ( ( $slots[$first]['list_index'] ?? null ) !== $first ) { return $this->error( 'Choose a captured list.' ); }
+                $control['removed_lists'][$first] = true;
+                foreach ( $slots as $i => $slot ) { if ( ( $slot['list_index'] ?? null ) === $first ) { $control['omitted'][$i] = true; } }
+                unset( $control );
+                $layout['signature'] = $this->signature( $layout );
+                return $layout;
+            }
             if ( ! isset( $control['text'][$index] ) ) { return $this->error( 'Choose a captured Brizy paragraph.' ); }
             $control['omitted'][$index] = true;
             unset( $control );
@@ -349,18 +366,21 @@ final class Nova_Bridge_Suite_Recipe_Brizy {
             if ( ! $bodies && ! $omitted && $values === $control['original'] ) { continue; }
             $html = &$layout['sections']['blocks'][$control['block']]['html'];
             $slots = Nova_Mapping_Brizy_Text::slots( $html, $node );
+            $lists = ! empty( $control['list_items'] );
+            $removed_lists = $control['removed_lists'] ?? [];
+            if ( $lists ) { $slots = Nova_Mapping_Brizy_Text::compiled_groups( $html, $node, true ); }
             if ( $bodies ) {
-                $slots = Nova_Mapping_Brizy_Text::body_slots( $html, $slots, ! empty( $control['paragraphs'] ) );
+                if ( ! $lists ) { $slots = Nova_Mapping_Brizy_Text::body_slots( $html, $slots, ! empty( $control['paragraphs'] ) ); }
                 foreach ( array_keys( $bodies ) as $i ) { if ( empty( $slots[$i]['body'] ) ) { return $this->error( 'The compiled paragraph cannot contain the mapped body.' ); } }
-            } elseif ( ! empty( $control['paragraphs'] ) ) { $slots = Nova_Mapping_Brizy_Text::paragraphs( $html, $slots ); }
+            } elseif ( ! $lists && ! empty( $control['paragraphs'] ) ) { $slots = Nova_Mapping_Brizy_Text::paragraphs( $html, $slots ); }
             if ( array_column( $slots, 'text' ) !== $control['original'] ) { return $this->error( 'The Brizy preview text no longer matches its editor field.' ); }
-            $html = isset( $control['faq'] ) ? substr_replace( $html, $values[0], $slots[0]['start'], $slots[0]['length'] ) : Nova_Mapping_Brizy_Text::replace( $html, $slots, $values, $omitted, $bodies );
+            $html = isset( $control['faq'] ) ? substr_replace( $html, $values[0], $slots[0]['start'], $slots[0]['length'] ) : Nova_Mapping_Brizy_Text::replace( $html, $slots, $values, $omitted, $bodies, $removed_lists );
             unset( $html );
             $source = Nova_Bridge_Suite_Recipe_Engine::get( $layout, $control['path'] );
             $editor_slots = Nova_Mapping_Brizy_Text::slots( $source );
-            if ( $bodies ) { $editor_slots = Nova_Mapping_Brizy_Text::body_slots( $source, $editor_slots, ! empty( $control['paragraphs'] ) ); }
-            elseif ( ! empty( $control['paragraphs'] ) ) { $editor_slots = Nova_Mapping_Brizy_Text::paragraphs( $source, $editor_slots ); }
-            $new = isset( $control['faq'] ) || ! empty( $control['button'] ) ? $values[0] : Nova_Mapping_Brizy_Text::replace( $source, $editor_slots, $values, $omitted, $bodies );
+            if ( $bodies ) { $editor_slots = Nova_Mapping_Brizy_Text::body_slots( $source, $editor_slots, ! empty( $control['paragraphs'] ), $lists ); }
+            elseif ( ! empty( $control['paragraphs'] ) ) { $editor_slots = Nova_Mapping_Brizy_Text::paragraphs( $source, $editor_slots, false, $lists ); }
+            $new = isset( $control['faq'] ) || ! empty( $control['button'] ) ? $values[0] : Nova_Mapping_Brizy_Text::replace( $source, $editor_slots, $values, $omitted, $bodies, $removed_lists );
             Nova_Bridge_Suite_Recipe_Engine::put( $layout, $control['path'], $new );
             if ( $bodies ) {
                 $widget_path = dirname( dirname( $control['path'] ) );

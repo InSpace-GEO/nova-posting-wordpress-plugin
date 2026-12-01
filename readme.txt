@@ -12,6 +12,7 @@ Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge
 == Changelog ==
 
 = 1.13.4 =
+* Fresh Brizy captures let you map a complete paragraph beside a list and remove one bullet or the entire list independently.
 * Rich-text mappings can retain article formatting in Brizy and Gutenberg Custom HTML paragraphs. Brizy supports enclosing section omission, removes icons with omitted checklist items, and skips fully empty mapped FAQ rows.
 
 = 1.13.3 =
