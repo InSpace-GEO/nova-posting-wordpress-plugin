@@ -607,6 +607,19 @@ final class Nova_Bridge_Suite_Recipe_Native_Adapter {
             'locator' => [ 'strategy' => $strategy, 'native_node_id' => $id, 'anchor' => $safe_anchor ? $anchor : '', 'precision' => 'element', 'status' => 'none' === $strategy ? 'unavailable' : 'candidate', 'reason' => 'none' === $strategy ? 'This provider does not expose a verified native page locator for this element. Use its named field in the list.' : '' ] ];
     }
 
+    private static function gutenberg_removal_locked( array $block ): bool {
+        return in_array( $block['blockName'] ?? '', [ 'core/block', 'core/template-part', 'core/query', 'core/post-content' ], true )
+            || ! empty( $block['attrs']['lock'] ) || ! empty( $block['attrs']['templateLock'] );
+    }
+
+    private static function gutenberg_section_removable( array $block ): bool {
+        if ( self::gutenberg_removal_locked( $block ) ) { return false; }
+        foreach ( $block['innerBlocks'] as $child ) {
+            if ( ! self::gutenberg_section_removable( $child ) ) { return false; }
+        }
+        return true;
+    }
+
     private function walk_inventory( array $nodes, string $prefix, array &$result, bool $protected = false, string $context = '', array $owner = [], bool $mark_core_children = false ): void {
         $items = [];
         foreach ( $nodes as $index => $node ) {
@@ -632,7 +645,7 @@ final class Nova_Bridge_Suite_Recipe_Native_Adapter {
             if ( 'beaver' === $this->builder && Nova_Bridge_Suite_Beaver_Shared::reference( $node ) ) { $node_protected = true; }
             if ( 'wpbakery' === $this->builder && Nova_Mapping_Salient::shared( $native_tag ) ) { $node_protected = true; }
             if ( 'divi5' === $this->builder ) { $node_protected = $protected || 'divi/global-layout' === $native_tag || nova_mapping_divi5_block_is_locked( $node['attrs'] ?? [] ); }
-            elseif ( 'gutenberg' === $this->builder ) { $node_protected = $protected || in_array( $native_tag, [ 'core/block', 'core/template-part', 'core/query', 'core/post-content' ], true ) || ! empty( $node['attrs']['lock'] ) || ! empty( $node['attrs']['templateLock'] ); }
+            elseif ( 'gutenberg' === $this->builder ) { $node_protected = $protected || self::gutenberg_removal_locked( $node ); }
             $display_value = $this->node_example( $node );
             $items[] = [ 'index' => $index, 'label' => $label . ( $display_value ? ' — ' . $display_value : '' ), 'native_type' => $native_tag ];
             $node_context = $context . ( $context ? ' > ' : '' ) . $label . ' ' . ( $index + 1 );
@@ -802,7 +815,15 @@ final class Nova_Bridge_Suite_Recipe_Native_Adapter {
             $acf_children = 'gutenberg' === $this->builder && str_starts_with( $native_tag, 'acf/' ) && ! empty( $children );
             if ( is_array( $children ) && ( $acf_children || $this->structural( $native_tag ) || ( in_array( $this->builder, [ 'wpbakery', 'avada' ], true ) && $children ) ) ) {
                 $mark_children = 'gutenberg' === $this->builder && ( $mark_core_children || $acf_children || Nova_Mapping_Gutenberg_Otter::is_block( $native_tag ) );
+                $first_child_field = count( $result['fields'] );
                 $this->walk_inventory( $children, $child_path, $result, $node_protected, $node_context, [], $mark_children );
+                if ( 'gutenberg' === $this->builder && ! $node_protected && in_array( $native_tag, [ 'core/group', 'core/columns', 'core/column' ], true ) && self::gutenberg_section_removable( $node ) ) {
+                    $depth = substr_count( $path, '/innerBlocks/' ) + 1;
+                    $scope = [ 'label' => sprintf( '%s %d (level %d)', $label, $index + 1, $depth ), 'target' => $path ];
+                    for ( $i = $first_child_field; $i < count( $result['fields'] ); ++$i ) {
+                        $result['fields'][$i]['section_scopes'] = array_merge( [ $scope ], $result['fields'][$i]['section_scopes'] ?? [] );
+                    }
+                }
             }
         }
         if ( ! $protected ) { $result['containers'][] = [ 'target' => $prefix, 'label' => '' === $prefix || '/document' === $prefix ? 'Complete layout' : $context . ' · content region', 'items' => $items ]; }

@@ -1,5 +1,5 @@
 === NOVA WordPress Plugin ===
-Stable tag: 1.13.6
+Stable tag: 1.13.7
 Requires at least: 6.9
 Requires PHP: 8.0
 License: Proprietary
@@ -10,6 +10,9 @@ Map existing layouts and publish NOVA deliveries to WordPress. Includes optional
 Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge Suite before activating the new plugin. Open Settings > NOVA Settings to configure layouts, the connection and optional modules.
 
 == Changelog ==
+
+= 1.13.7 =
+* Select native Gutenberg headings in the reference preview. In fixed layouts, choose an enclosing Group, Columns row, or Column to remove from new pages.
 
 = 1.13.6 =
 * Choose whether to keep or remove individual Gutenberg reference tables on new pages. Existing layouts keep their tables.
