@@ -1,5 +1,5 @@
 === NOVA WordPress Plugin ===
-Stable tag: 1.13.4
+Stable tag: 1.13.5
 Requires at least: 6.9
 Requires PHP: 8.0
 License: Proprietary
@@ -10,6 +10,10 @@ Map existing layouts and publish NOVA deliveries to WordPress. Includes optional
 Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge Suite before activating the new plugin. Open Settings > NOVA Settings to configure layouts, the connection and optional modules.
 
 == Changelog ==
+
+= 1.13.5 =
+* Select highlighted ACF content in article headers and on layouts with transparent navigation menus.
+* Fixed ACF layouts can leave optional text, rich text, email, URL, date and time fields empty on new posts.
 
 = 1.13.4 =
 * Fresh Brizy captures let you map a complete paragraph beside a list and remove one bullet or the entire list independently.
