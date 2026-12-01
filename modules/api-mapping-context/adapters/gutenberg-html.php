@@ -229,7 +229,20 @@ final class Nova_Mapping_Gutenberg_HTML {
             }
             $fields = $ordered;
         }
-        return $cache[$hash] = [ 'fields' => $fields, 'spans' => $spans, 'paragraph_tags' => $paragraph_tags ] + $elements;
+        $body_ranges = [];
+        foreach ( $spans as $position => $span ) {
+            $key = $span['key'] ?? '';
+            $owner = $elements['owners'][$key] ?? '';
+            if ( ! $owner || ! in_array( $span['kind'], [ 'text', 'paragraph' ], true ) ) { continue; }
+            [ $start, $length ] = $elements['ranges'][$owner];
+            $opening = substr( $html, $start, $position - $start );
+            $ending = substr( $html, $position + $span['length'], $start + $length - $position - $span['length'] );
+            if ( ! preg_match( '~^<p(?:\s[^<>]*)?>$~iD', $opening ) || 0 !== strcasecmp( $ending, '</p>' ) ) { continue; }
+            $body_ranges[$key] = [ $start, $length ];
+            $fields[$key]['allowed_formats'] = array_values( array_unique( [ $fields[$key]['format'], 'html' ] ) );
+            $fields[$key]['paragraph_body'] = true;
+        }
+        return $cache[$hash] = [ 'fields' => $fields, 'spans' => $spans, 'paragraph_tags' => $paragraph_tags, 'body_ranges' => $body_ranges ] + $elements;
     }
 
     /** Locate the enclosing explicit HTML element for each mapped token. Ambiguous fragments
@@ -328,6 +341,15 @@ final class Nova_Mapping_Gutenberg_HTML {
             $source = $block['innerHTML']; $values = $block[self::SLOTS];
             $plan = self::plan( $source, null === $block['blockName'], self::grouped( $block ) ); $out = ''; $end = 0;
             $spans = $plan['spans'];
+            foreach ( $spans as &$span ) {
+                if ( isset( $block['nova_inline_slots'][$span['key'] ?? ''] ) ) { $span['kind'] = 'body'; }
+            }
+            unset( $span );
+            foreach ( $block['nova_body_slots'] ?? [] as $key => $_ ) {
+                if ( ! isset( $plan['body_ranges'][$key] ) ) { throw new InvalidArgumentException( 'Cannot locate the mapped body paragraph.' ); }
+                [ $start, $length ] = $plan['body_ranges'][$key];
+                $spans[$start] = [ 'kind' => 'body', 'key' => $key, 'length' => $length ];
+            }
             $affected = [];
             foreach ( $block['nova_html_omissions'] ?? [] as $owner ) {
                 if ( ! isset( $plan['ranges'][$owner] ) ) { throw new InvalidArgumentException( 'Cannot locate the removed HTML element.' ); }
@@ -377,6 +399,7 @@ final class Nova_Mapping_Gutenberg_HTML {
     }
 
     private static function render_span( string $raw, array $span, array $values, array $fields ): string {
+        if ( 'body' === $span['kind'] ) { return wp_kses_post( $values[$span['key']] ); }
         if ( 'paragraph' === $span['kind'] ) {
             $value = $values[$span['key']] ?? null;
             if ( null === $value || $raw === $value ) { return $raw; }

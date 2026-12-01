@@ -42,6 +42,17 @@ if ( '<p class="intro">Our <strong>old</strong> <span>introduction.</span></p>' 
     throw new RuntimeException( 'A saved fragment binding lost its original pointer.' );
 }
 require_once dirname( __DIR__ ) . '/adapters/brizy-image.php';
+$source = '<p class="lead">Sample body</p><ul><li>Keep this list</li></ul>';
+$body_slots = Nova_Mapping_Brizy_Text::body_slots( $source, Nova_Mapping_Brizy_Text::slots( $source ), false );
+$parts = [ '<h2>Heading</h2>', '<p><a href="/detail/">Link</a></p>', '<ol><li>First</li></ol>', '<table><tbody><tr><td>Cell</td></tr></tbody></table>' ];
+$body = implode( '', $parts );
+if ( empty( $body_slots[0]['body'] ) || isset( $body_slots[1]['body'] ) || Nova_Mapping_Brizy_Text::elements( $body ) !== $parts ||
+    Nova_Mapping_Brizy_Text::replace( $source, $body_slots, [ $body ], [], [ true ] ) !== $body . '<ul><li>Keep this list</li></ul>' ) {
+    throw new RuntimeException( 'A body binding must preserve complete semantic elements and adjacent reference markup.' );
+}
+if ( Nova_Mapping_Brizy_Text::replace( $source, $body_slots, [ '<em>Intro</em>' ], [], [ true ] ) !== '<p class="lead"><em>Intro</em></p><ul><li>Keep this list</li></ul>' ) {
+    throw new RuntimeException( 'An inline delivery must retain the native paragraph.' );
+}
 $uid = 'wp-' . str_repeat( 'a', 32 ) . '.jpg';
 $source = 'url("https://example.test/?brizy_media=' . $uid . '&brizy_crop=2x")';
 $rule = ' > .brz-bg > .brz-bg-image{background-image:' . $source . ';}';
