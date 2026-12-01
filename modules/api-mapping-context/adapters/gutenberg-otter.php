@@ -180,10 +180,10 @@ final class Nova_Mapping_Gutenberg_Otter {
     }
 
     public static function body_preview_target( array $block ): bool {
-        return empty( $block['attrs']['anchor'] ) && in_array( $block['blockName'] ?? '', [ 'core/paragraph', 'core/image', 'core/button' ], true );
+        return 'core/table' === ( $block['blockName'] ?? '' ) || empty( $block['attrs']['anchor'] ) && in_array( $block['blockName'] ?? '', [ 'core/paragraph', 'core/image', 'core/button' ], true );
     }
 
     public static function core_target( string $name ): ?string {
-        return in_array( $name, [ 'core/heading', 'core/paragraph', 'core/list-item', 'core/quote', 'core/preformatted', 'core/image', 'core/button' ], true ) ? '/innerHTML' : null;
+        return in_array( $name, [ 'core/heading', 'core/paragraph', 'core/list-item', 'core/quote', 'core/preformatted', 'core/image', 'core/button', 'core/table' ], true ) ? '/innerHTML' : null;
     }
 }

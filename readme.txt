@@ -1,5 +1,5 @@
 === NOVA WordPress Plugin ===
-Stable tag: 1.13.5
+Stable tag: 1.13.6
 Requires at least: 6.9
 Requires PHP: 8.0
 License: Proprietary
@@ -10,6 +10,9 @@ Map existing layouts and publish NOVA deliveries to WordPress. Includes optional
 Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge Suite before activating the new plugin. Open Settings > NOVA Settings to configure layouts, the connection and optional modules.
 
 == Changelog ==
+
+= 1.13.6 =
+* Choose whether to keep or remove individual Gutenberg reference tables on new pages. Existing layouts keep their tables.
 
 = 1.13.5 =
 * Publication writers use the verified HTTPS site address when WordPress stores an HTTP home. Product categories retain their registered permalink base.

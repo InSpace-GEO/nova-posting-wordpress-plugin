@@ -724,6 +724,17 @@ final class Nova_Bridge_Suite_Recipe_Native_Adapter {
                     }
                 } elseif ( in_array( $name, [ 'core/heading', 'core/paragraph', 'core/list-item', 'core/html', 'core/quote', 'core/preformatted' ], true ) && empty( $node['innerBlocks'] ) ) {
                     $add( $path . '/innerHTML', 'core/heading' === $name ? 'text' : 'html', 'core/heading' === $name ? 'heading' : 'body' );
+                } elseif ( 'core/table' === $name && empty( $node['innerBlocks'] ) && ! $node_protected ) {
+                    // A fixed layout can retain or omit the whole table. Its cells are not editorial bindings.
+                    $add( $path . '/innerHTML', 'html', 'reference_table' );
+                    $index = count( $result['fields'] ) - 1;
+                    if ( $result['fields'][ $index ]['protected'] ) {
+                        array_pop( $result['fields'] );
+                    } else {
+                        $result['fields'][ $index ]['label'] = 'Reference table';
+                        $result['fields'][ $index ]['roles'] = [];
+                        $result['fields'][ $index ]['manual_purpose'] = true;
+                    }
                 } elseif ( 'core/image' === $name && empty( $node['innerBlocks'] ) ) {
                     $image_url = self::html_attribute( $node['innerHTML'], 'img', 'src', $found_image );
                     if ( $found_image ) { $add( $path . '/innerHTML', 'url', 'image_url', $image_url ); }
@@ -801,7 +812,7 @@ final class Nova_Bridge_Suite_Recipe_Native_Adapter {
         foreach ( $this->fields( $native ) as $field ) {
             $format = $binding['format'] ?? 'text';
             $heading = in_array( $field['kind'], [ 'heading', 'question' ], true ) || ( 'divi5' === $this->builder && self::heading_html( (string) $field['value'] ) );
-            if ( ! empty( $field['writable'] ) && ( $binding['target'] ?? '' ) === $field['target'] && ( $format === $field['format'] || ( $heading || ! empty( $field['paragraph_body'] ) ) && 'html' === $format ) ) { return true; }
+            if ( 'reference_table' !== $field['kind'] && ! empty( $field['writable'] ) && ( $binding['target'] ?? '' ) === $field['target'] && ( $format === $field['format'] || ( $heading || ! empty( $field['paragraph_body'] ) ) && 'html' === $format ) ) { return true; }
         }
         return Nova_Bridge_Suite_Recipe_Builders::error( 'binding', 'Choose an exposed native editorial value with its declared format.' );
     }
