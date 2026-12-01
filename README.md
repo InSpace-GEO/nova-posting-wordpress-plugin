@@ -170,6 +170,14 @@ Keep public release notes and PR descriptions product-focused. Use synthetic exa
 
 Merging a PR puts the change on `main`. Publishing a GitHub release makes the update available to WordPress installations. Documentation-only changes need no plugin release.
 
+### Compatibility with installed copies
+
+The GitHub repository is `InSpace-GEO/nova-posting-wordpress-plugin`. Keep its former name, `InSpace-GEO/nova-wordpress-plugin`, reserved so GitHub continues to redirect update requests from installed copies. The plugin header's `Update URI` and the URL checked in `includes/updates.php` must match exactly.
+
+Keep the WordPress slug `nova-wordpress-plugin`, the installed path `nova-wordpress-plugin/nova-wordpress-plugin.php`, and the release asset names in step 3 stable. For step 4, fetch both assets anonymously through the former repository URL. Check that the downloaded ZIP matches the published SHA-256 digest and contains the existing plugin path. When changing update routing or packaging, verify an in-place upgrade from an older active version on staging.
+
+### Release steps
+
 1. Before release, use a PR to set the same new version in the plugin header and `NOVA_BRIDGE_SUITE_VERSION` in `nova-wordpress-plugin.php`, and in the `Stable tag` in `readme.txt`. Add the user-facing changes to the changelog in `readme.txt`. This can be part of the feature or hotfix PR.
 2. After merge, check out the exact `main` commit to be released and run `python tools/package.py OUTPUT_DIRECTORY`. Test the generated installable ZIP on staging.
 3. Manually create a GitHub release at that same commit. For version `X.Y.Z`, use tag `vX.Y.Z` and title `X.Y.Z`. Attach both generated files, `nova-wordpress-plugin-X.Y.Z.zip` and `wordpress-update.json`, then publish the stable release as **Latest**.
