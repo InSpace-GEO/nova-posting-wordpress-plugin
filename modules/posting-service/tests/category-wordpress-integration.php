@@ -41,6 +41,26 @@ function api( string $action, array $body ): array {
     $reply = rest_do_request( $r ); $data = $reply->get_data();
     ensure( $reply->get_status() === 200, wp_json_encode( $data ) ); return $data;
 }
+// The stored writer must validate fixed ACF field omissions with the same builder as the editor.
+acf_add_local_field_group( [ 'key' => 'group_optional_date', 'title' => 'Article date', 'fields' => [
+    [ 'key' => 'field_optional_date', 'name' => 'article_date', 'label' => 'Date', 'type' => 'date_picker' ],
+], 'location' => [ [ [ 'param' => 'post_type', 'operator' => '==', 'value' => 'post' ] ] ] ] );
+$article = ensure( wp_insert_post( [ 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Date omission reference' ], true ) );
+try {
+    update_field( 'field_optional_date', '20190906', $article );
+    $design = api( 'design', [ 'builder' => 'acf', 'mode' => 'static', 'resource_id' => 'post_type:post', 'reference_id' => $article ] );
+    $fixed = $design['recipe_preset'];
+    $fixed['bindings'] = [];
+    $fixed['omissions'] = [ [ 'target' => '/document/article_date' ] ];
+    $stored = ensure( Nova_Bridge_Suite_Stored_Layout::from_recipe( [ 'id' => wp_generate_uuid4(), 'revision' => 1,
+        'resource_id' => 'post_type:post', 'builder' => 'acf', 'recipe' => $fixed ] ) );
+    $values = [ Nova_Bridge_Suite_Writing_Adapter::field_id( '/title' ) => 'Generated article' ];
+    $compiled = ensure( Nova_Bridge_Suite_Stored_Layout::compile( $stored, $values, 'omit-date', '', true ) );
+    ensure( '' === $compiled['compiled_blueprint']['document']['article_date'], 'Posting copied an omitted ACF date.' );
+} finally {
+    wp_delete_post( $article, true );
+}
+
 $d = api( 'design', [ 'builder' => 'core', 'mode' => 'static', 'resource_id' => 'taxonomy:product_cat', 'reference_id' => $id,
     'declared_term_fields' => [ '_seopress_titles_title' => [ 'type' => 'string' ], '_seopress_titles_desc' => [ 'type' => 'string' ] ] ] );
 echo 'Captured fields: ' . implode( ', ', array_column( $d['fields'], 'label' ) ) . "\n";
