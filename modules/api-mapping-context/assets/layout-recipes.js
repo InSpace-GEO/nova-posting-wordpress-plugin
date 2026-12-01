@@ -624,7 +624,7 @@
 		}
 		function canOmit( nativeField, key ) {
 			var state = controller.state, element = nativeField.node_target;
-			return key === 'main:fixed' && state.mode === 'static' && ! [ 'core', 'acf' ].includes( state.builder ) && ( nativeField.can_omit_value || typeof element === 'string' && /^\/document(?:\/.+)?\/[0-9]+$/.test( element ) ) && ! nativeField.native_post && ! /^\/native_post\//.test( nativeField.target || '' );
+			return key === 'main:fixed' && state.mode === 'static' && state.builder !== 'core' && ( nativeField.can_omit_value || typeof element === 'string' && /^\/document(?:\/.+)?\/[0-9]+$/.test( element ) ) && ! nativeField.native_post && ! /^\/native_post\//.test( nativeField.target || '' );
 		}
 		function setOmission( owner, nativeField, enabled, section ) {
 			var element = section ? section.target : nativeField.can_omit_value ? nativeField.target : nativeField.node_target, inside = function ( target ) { return target === element || target.indexOf( element + '/' ) === 0; };

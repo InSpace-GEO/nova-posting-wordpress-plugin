@@ -154,7 +154,7 @@ final class Nova_Bridge_Suite_Recipe_ACF {
                 continue;
             }
             $writable = $can_edit && in_array( $type, [ 'text', 'textarea', 'wysiwyg', 'email', 'url', 'oembed', 'number', 'range', 'true_false', 'color_picker', 'date_picker', 'date_time_picker', 'time_picker', 'select', 'radio', 'button_group' ], true ) && empty( $field['multiple'] );
-            $fields[] = [ 'target' => $target, 'label' => $title, 'format' => self::format( $field ), 'kind' => $type, 'writable' => $writable, 'protected' => ! $writable, 'value' => $value, 'sample' => $writable ? self::sample_value( $field, $value ) : $value, 'required' => ! empty( $field['required'] ), 'instructions' => $field['instructions'] ?? '', 'choices' => $field['choices'] ?? [], 'constraints' => self::constraints( $field ) ];
+            $fields[] = [ 'target' => $target, 'label' => $title, 'format' => self::format( $field ), 'kind' => $type, 'writable' => $writable, 'protected' => ! $writable, 'can_omit_value' => $fixed && $writable && empty( $field['required'] ) && empty( $field['min_length'] ) && in_array( $type, [ 'text', 'textarea', 'wysiwyg', 'email', 'url', 'oembed', 'date_picker', 'date_time_picker', 'time_picker' ], true ), 'value' => $value, 'sample' => $writable ? self::sample_value( $field, $value ) : $value, 'required' => ! empty( $field['required'] ), 'instructions' => $field['instructions'] ?? '', 'choices' => $field['choices'] ?? [], 'constraints' => self::constraints( $field ) ];
         }
     }
     /**
