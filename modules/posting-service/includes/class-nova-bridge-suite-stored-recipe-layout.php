@@ -121,7 +121,7 @@ final class Nova_Bridge_Suite_Stored_Recipe_Layout {
         }
         if ( ! empty( $draft['omissions'] ) ) {
             // Older layouts have no key, which keeps their sealed digest unchanged.
-            $targets = Nova_Bridge_Suite_Recipe_Engine::omission_targets( array_map( static function ( $target ) { return [ 'target' => $target ]; }, (array) $draft['omissions'] ) );
+            $targets = Nova_Bridge_Suite_Recipe_Engine::omission_targets( array_map( static function ( $target ) { return [ 'target' => $target ]; }, (array) $draft['omissions'] ), $builder );
             Nova_Bridge_Suite_Recipe_Engine::check_omission_fields( $inventory, $targets, array_keys( $bindings ) );
             self::checked( $adapter->validate_blueprint( Nova_Bridge_Suite_Recipe_Engine::apply_omissions( $blueprint, $targets, $adapter ) ) );
             $layout['omissions'] = $targets;
