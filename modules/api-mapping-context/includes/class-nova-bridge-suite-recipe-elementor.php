@@ -581,8 +581,10 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
         $meta = get_post_meta( (int) $id, 'image_optimizer_metadata', true );
         $original = $meta['original_data']['sizes']['full']['file'] ?? null;
         if ( ! is_string( $original ) || ! in_array( 'full', (array) ( $meta['sizes_optimized'] ?? [] ), true ) || wp_get_attachment_url( (int) $id ) !== $planned['url'] ) { return false; }
-        $base = rtrim( wp_get_upload_dir()['baseurl'], '/' ) . '/';
-        return $base . $original === $saved['url'] && preg_match( '~^([^?#]+)\.jpe?g$~iD', $saved['url'], $old ) && preg_match( '~^([^?#]+)\.(?:webp|avif)$~iD', $planned['url'], $new ) && $old[1] === $new[1];
+        $uploads = wp_get_upload_dir();
+        $base = rtrim( $uploads['baseurl'], '/' ) . '/';
+        return $base . $original === $saved['url'] && 0 === validate_file( $original ) && is_file( trailingslashit( $uploads['basedir'] ) . $original )
+            && preg_match( '~^([^?#]+)\.jpe?g$~iD', $saved['url'], $old ) && preg_match( '~^([^?#]+)\.(?:webp|avif)$~iD', $planned['url'], $new ) && $old[1] === $new[1];
     }
 
     /** Normalize only editor row IDs, within the same ordered list of explicitly identified fields. */
