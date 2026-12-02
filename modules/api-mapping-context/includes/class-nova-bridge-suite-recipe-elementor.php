@@ -468,7 +468,24 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
             return null;
         }
         if ( $expected === $saved ) { return null; }
-        return [ 'path' => $path, 'expected' => self::shape( $expected ), 'saved' => self::shape( $saved ) ];
+        $difference = [ 'path' => $path, 'expected' => self::shape( $expected ), 'saved' => self::shape( $saved ) ];
+        if ( str_ends_with( $path, '/background_image/url' ) && is_string( $expected ) && is_string( $saved ) ) {
+            $left = wp_parse_url( $expected );
+            $right = wp_parse_url( $saved );
+            if ( is_array( $left ) && is_array( $right ) ) {
+                $changed = [];
+                foreach ( array_keys( $left + $right ) as $key ) {
+                    if ( ( $left[$key] ?? null ) !== ( $right[$key] ?? null ) ) { $changed[] = $key; }
+                }
+                $difference['changed_url_parts'] = $changed;
+                foreach ( [ 'expected_scheme' => $left, 'saved_scheme' => $right ] as $label => $parts ) {
+                    $scheme = strtolower( $parts['scheme'] ?? '' );
+                    $difference[$label] = in_array( $scheme, [ 'http', 'https' ], true ) ? $scheme : ( '' === $scheme ? 'absent' : 'other' );
+                }
+                $difference['identical_after_scheme'] = 1 === preg_match( '#^https?://#i', $expected ) && 1 === preg_match( '#^https?://#i', $saved ) && substr( $expected, strpos( $expected, ':' ) ) === substr( $saved, strpos( $saved, ':' ) );
+            }
+        }
+        return $difference;
     }
 
     public function inspect_saved( int $id, array $payload ): array {
