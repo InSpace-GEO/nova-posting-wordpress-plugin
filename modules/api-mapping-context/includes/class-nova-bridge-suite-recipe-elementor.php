@@ -504,7 +504,18 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
         $left = Nova_Bridge_Suite_Recipe_Engine::json( $expected );
         $right = Nova_Bridge_Suite_Recipe_Engine::json( $saved );
         if ( $left === $right ) { return $report + [ 'document' => 'matches' ]; }
-        return $report + [ 'document' => 'differs', 'first_difference' => self::first_difference( json_decode( $left, true ), json_decode( $right, true ), '/document' ) ];
+        $difference = self::first_difference( json_decode( $left, true ), json_decode( $right, true ), '/document' );
+        if ( count( $expected ) !== count( $saved ) ) {
+            $ids = static function ( array $nodes ): array {
+                return array_values( array_filter( array_column( $nodes, 'id' ), static fn( $id ) => is_string( $id ) && preg_match( '/^[a-zA-Z0-9_-]{1,32}$/D', $id ) ) );
+            };
+            $expected_ids = $ids( $expected );
+            $saved_ids = $ids( $saved );
+            $report['root_ids_in_both'] = count( array_unique( array_intersect( $expected_ids, $saved_ids ) ) );
+            $report['root_ids_only_in_plan'] = count( array_unique( array_diff( $expected_ids, $saved_ids ) ) );
+            $report['root_ids_only_in_save'] = count( array_unique( array_diff( $saved_ids, $expected_ids ) ) );
+        }
+        return $report + [ 'document' => 'differs', 'first_difference' => $difference ];
     }
 
     public function verify_saved( int $id, array $writer_payload ) {
