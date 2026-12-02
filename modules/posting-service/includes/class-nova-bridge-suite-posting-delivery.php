@@ -274,6 +274,7 @@ final class Nova_Bridge_Suite_Posting_Delivery {
         register_rest_route( 'nova-bridge/v1', '/posting/ready', [ 'methods' => 'POST', 'callback' => [ __CLASS__, 'guarded_ready' ], 'permission_callback' => '__return_true' ] );
         register_rest_route( 'nova-bridge/v1', '/posting/continue', [ 'methods' => 'POST', 'callback' => [ __CLASS__, 'continue_run' ], 'permission_callback' => '__return_true' ] );
         register_rest_route( 'nova-bridge/v1', '/posting/jobs', [ 'methods' => 'GET', 'callback' => [ __CLASS__, 'guarded_status' ], 'permission_callback' => [ __CLASS__, 'can_admin' ] ] );
+        register_rest_route( 'nova-bridge/v1', '/posting/jobs/(?P<id>[1-9][0-9]*)/elementor-save', [ 'methods' => 'GET', 'callback' => [ __CLASS__, 'inspect_elementor' ], 'permission_callback' => [ __CLASS__, 'can_admin' ] ] );
         register_rest_route( 'nova-bridge/v1', '/posting/jobs/(?P<id>[1-9][0-9]*)/resume', [ 'methods' => 'POST', 'callback' => [ __CLASS__, 'guarded_resume' ], 'permission_callback' => [ __CLASS__, 'can_admin' ] ] );
         register_rest_route( 'nova-bridge/v1', '/posting/discovery/retry', [ 'methods' => 'POST', 'callback' => [ __CLASS__, 'guarded_retry_discovery' ], 'permission_callback' => [ __CLASS__, 'can_retry_discovery' ] ] );
     }
@@ -356,6 +357,14 @@ final class Nova_Bridge_Suite_Posting_Delivery {
     private static function next_scheduled(): ?string {
         $next = wp_next_scheduled( self::CRON_HOOK );
         return $next ? gmdate( 'c', (int) $next ) : null;
+    }
+
+    public static function inspect_elementor( $request ) {
+        $permission = self::can_admin();
+        if ( is_wp_error( $permission ) ) { return $permission; }
+        $connection = Nova_Bridge_Suite_Posting_Settings::connection();
+        $result = ( new Nova_Bridge_Suite_Posting_Jobs() )->inspect_elementor( (int) $request->get_param( 'id' ), $connection['site_id'] ?? '' );
+        return is_wp_error( $result ) ? $result : self::response( $result );
     }
 
     public static function resume( $request ) {

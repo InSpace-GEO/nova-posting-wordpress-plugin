@@ -449,6 +449,47 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
         return $expected;
     }
 
+    private static function shape( $value ): string {
+        if ( is_array( $value ) ) { return 'array (' . count( $value ) . ' entries)'; }
+        if ( is_string( $value ) ) { return 'string (' . strlen( $value ) . ' bytes)'; }
+        return wp_json_encode( $value );
+    }
+
+    private static function first_difference( $expected, $saved, string $path ): ?array {
+        if ( is_array( $expected ) && is_array( $saved ) ) {
+            foreach ( $expected + $saved as $key => $_ ) {
+                $part = preg_match( '/^[a-zA-Z0-9_-]{1,80}$/D', (string) $key ) ? $key : '[field]';
+                $child = $path . '/' . $part;
+                if ( ! array_key_exists( $key, $expected ) ) { return [ 'path' => $child, 'expected' => 'absent', 'saved' => self::shape( $saved[$key] ) ]; }
+                if ( ! array_key_exists( $key, $saved ) ) { return [ 'path' => $child, 'expected' => self::shape( $expected[$key] ), 'saved' => 'absent' ]; }
+                $difference = self::first_difference( $expected[$key], $saved[$key], $child );
+                if ( null !== $difference ) { return $difference; }
+            }
+            return null;
+        }
+        if ( $expected === $saved ) { return null; }
+        return [ 'path' => $path, 'expected' => self::shape( $expected ), 'saved' => self::shape( $saved ) ];
+    }
+
+    public function inspect_saved( int $id, array $payload ): array {
+        $raw = get_post_meta( $id, '_elementor_data', true );
+        $saved = is_string( $raw ) ? json_decode( $raw, true ) : $raw;
+        $expected = $payload['elementor_data'] ?? null;
+        $report = [
+            'elementor_edit_mode' => get_post_meta( $id, '_elementor_edit_mode', true ),
+            'divi_enabled' => 'on' === get_post_meta( $id, '_et_pb_use_builder', true ),
+            'expected_root_nodes' => is_array( $expected ) ? count( $expected ) : null,
+            'saved_root_nodes' => is_array( $saved ) ? count( $saved ) : null,
+        ];
+        if ( ! is_array( $expected ) || ! is_array( $saved ) ) { return $report + [ 'document' => 'Missing or unreadable Elementor data.' ]; }
+        $expected = self::expected_saved_nodes( $expected, $saved );
+        // Compare the same canonical JSON representation used by verify_saved().
+        $left = Nova_Bridge_Suite_Recipe_Engine::json( $expected );
+        $right = Nova_Bridge_Suite_Recipe_Engine::json( $saved );
+        if ( $left === $right ) { return $report + [ 'document' => 'matches' ]; }
+        return $report + [ 'document' => 'differs', 'first_difference' => self::first_difference( json_decode( $left, true ), json_decode( $right, true ), '/document' ) ];
+    }
+
     public function verify_saved( int $id, array $writer_payload ) {
         return $this->safe( function () use ( $id, $writer_payload ) {
             if ( ! current_user_can( 'edit_post', $id ) ) { return $this->error( 'The saved native draft cannot be inspected with this permission.' ); }

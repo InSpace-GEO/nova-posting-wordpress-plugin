@@ -307,6 +307,25 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
         $copy = $plan; unset( $copy['plan_digest'] );
         if ( ( $plan['format'] ?? '' ) !== self::FORMAT || $operation !== ( $plan['operation_id'] ?? '' ) || ! Nova_Bridge_Suite_Posting_Protocol::uuid( $operation ) || self::digest( $copy ) !== ( $plan['plan_digest'] ?? '' ) ) { self::fail( 'plan_identity', 'The retained native plan or operation identity changed.' ); }
     }
+    public static function inspect_elementor( array $plan, string $operation ) {
+        return self::guard( static function () use ( $plan, $operation ) {
+            self::assert_plan( $plan, $operation );
+            $record = get_option( self::operation_key( $operation ), null );
+            if ( ! is_array( $record ) || ( $record['plan_digest'] ?? '' ) !== $plan['plan_digest'] ) {
+                self::fail( 'inspection', 'The matching save journal is unavailable.' );
+            }
+            $id = (int) ( $record['post_id'] ?: self::reserved_post( $plan ) );
+            if ( ! $id || ! get_post( $id ) || ! current_user_can( 'edit_post', $id ) ) {
+                self::fail( 'inspection', 'The retained post is unavailable for inspection.' );
+            }
+            $media = Nova_Bridge_Suite_Native_Media::resolve( 'elementor', $id, $plan['payload'], $operation, false );
+            $report = [ 'post_id' => $id, 'post_status' => get_post_status( $id ), 'language' => $plan['delivery_identity']['language'] ?? null, 'content_item_version_id' => $plan['delivery_identity']['content_item_version_id'] ?? null ];
+            if ( is_wp_error( $media ) ) { return $report + [ 'media_error' => $media->get_error_message() ]; }
+            $adapter = self::checked( Nova_Bridge_Suite_Recipe_Engine::adapter( 'elementor' ) );
+            return $report + $adapter->inspect_saved( $id, $media['payload'] );
+        } );
+    }
+
     private static function check_network_route( array $plan ): void {
         if ( ! isset( $plan['network_https_route'] ) ) { return; }
         self::checked( Nova_WordPress_Delivery_Host::verify_network_plan( $plan ) );

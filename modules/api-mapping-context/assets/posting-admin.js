@@ -50,6 +50,18 @@
                         try { await call( '/jobs/' + encodeURIComponent( job.id ) + '/resume', {} ); busy = false; await load(); }
                         catch ( error ) { busy = false; var failure = node( 'p', error.message ); failure.setAttribute( 'role', 'alert' ); host.prepend( failure ); }
                     } ) ); }
+                    if ( current && 'blocked' === job.state && 'applying' === job.phase && issue.indexOf( 'native Elementor draft' ) !== -1 ) {
+                        var output = node( 'pre' );
+                        output.style.whiteSpace = 'pre-wrap';
+                        output.setAttribute( 'aria-live', 'polite' );
+                        var inspect = button( 'Inspect Elementor save', async function () {
+                            inspect.disabled = true;
+                            try { output.textContent = JSON.stringify( await call( '/jobs/' + encodeURIComponent( job.id ) + '/elementor-save' ), null, 2 ); }
+                            catch ( error ) { output.textContent = error.message; }
+                            finally { inspect.disabled = false; }
+                        } );
+                        action.appendChild( inspect ); action.appendChild( output );
+                    }
                     row.appendChild( action ); table.appendChild( row );
                 } ); var tableFrame = node( 'div' ); tableFrame.style.overflowX = 'auto'; tableFrame.appendChild( table ); host.appendChild( tableFrame );
             } catch ( error ) { host.replaceChildren( node( 'p', error.message ), button( 'Retry publishing status', load ) ); }
