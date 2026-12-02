@@ -478,6 +478,16 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
                     if ( ( $left[$key] ?? null ) !== ( $right[$key] ?? null ) ) { $changed[] = $key; }
                 }
                 $difference['changed_url_parts'] = $changed;
+                foreach ( [ 'expected' => $expected, 'saved' => $saved ] as $label => $url ) {
+                    $uploads = wp_get_upload_dir()['baseurl'];
+                    $base = rtrim( $uploads, '/' ) . '/';
+                    $without_query = substr( $url, 0, strcspn( $url, '?#' ) );
+                    if ( str_starts_with( $without_query, $base ) ) {
+                        $relative = substr( $without_query, strlen( $base ) );
+                        if ( strlen( $relative ) <= 256 ) { $difference[$label . '_upload_path'] = $relative; }
+                        $difference[$label . '_attachment_id'] = attachment_url_to_postid( $without_query ) ?: null;
+                    }
+                }
                 foreach ( [ 'expected_scheme' => $left, 'saved_scheme' => $right ] as $label => $parts ) {
                     $scheme = strtolower( $parts['scheme'] ?? '' );
                     $difference[$label] = in_array( $scheme, [ 'http', 'https' ], true ) ? $scheme : ( '' === $scheme ? 'absent' : 'other' );
@@ -488,7 +498,7 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
         return $difference;
     }
 
-    public function inspect_saved( int $id, array $payload ): array {
+    public function inspect_saved( int $id, array $payload, ?array $before = null ): array {
         $raw = get_post_meta( $id, '_elementor_data', true );
         $saved = is_string( $raw ) ? json_decode( $raw, true ) : $raw;
         $expected = $payload['elementor_data'] ?? null;
@@ -499,12 +509,21 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
             'saved_root_nodes' => is_array( $saved ) ? count( $saved ) : null,
         ];
         if ( ! is_array( $expected ) || ! is_array( $saved ) ) { return $report + [ 'document' => 'Missing or unreadable Elementor data.' ]; }
+        $report['saved_document_matches_pre_write'] = null === $before ? null : Nova_Bridge_Suite_Recipe_Engine::digest( $before ) === Nova_Bridge_Suite_Recipe_Engine::digest( $saved );
         $expected = self::expected_saved_nodes( $expected, $saved );
         // Compare the same canonical JSON representation used by verify_saved().
         $left = Nova_Bridge_Suite_Recipe_Engine::json( $expected );
         $right = Nova_Bridge_Suite_Recipe_Engine::json( $saved );
         if ( $left === $right ) { return $report + [ 'document' => 'matches' ]; }
         $difference = self::first_difference( json_decode( $left, true ), json_decode( $right, true ), '/document' );
+        if ( isset( $difference['changed_url_parts'] ) && ! str_contains( $difference['path'], '[field]' ) ) {
+            $copy = [ 'document' => $expected ];
+            $value = Nova_Bridge_Suite_Recipe_Engine::get( [ 'document' => $saved ], $difference['path'], $found );
+            if ( $found ) {
+                Nova_Bridge_Suite_Recipe_Engine::put( $copy, $difference['path'], $value );
+                $report['only_document_difference_is_reported_url'] = Nova_Bridge_Suite_Recipe_Engine::json( $copy['document'] ) === $right;
+            }
+        }
         if ( count( $expected ) !== count( $saved ) ) {
             $ids = static function ( array $nodes ): array {
                 return array_values( array_filter( array_column( $nodes, 'id' ), static fn( $id ) => is_string( $id ) && preg_match( '/^[a-zA-Z0-9_-]{1,32}$/D', $id ) ) );

@@ -322,7 +322,8 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
             $report = [ 'post_id' => $id, 'post_status' => get_post_status( $id ), 'language' => $plan['delivery_identity']['language'] ?? null, 'content_item_version_id' => $plan['delivery_identity']['content_item_version_id'] ?? null ];
             if ( is_wp_error( $media ) ) { return $report + [ 'media_error' => $media->get_error_message() ]; }
             $adapter = self::checked( Nova_Bridge_Suite_Recipe_Engine::adapter( 'elementor' ) );
-            return $report + $adapter->inspect_saved( $id, $media['payload'] );
+            $before = (int) ( $plan['target_post_id'] ?? 0 ) === $id ? ( $plan['native_before']['elements'] ?? null ) : null;
+            return $report + $adapter->inspect_saved( $id, $media['payload'], $before );
         } );
     }
 
