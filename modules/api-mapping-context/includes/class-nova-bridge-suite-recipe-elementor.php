@@ -498,6 +498,35 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
         return $difference;
     }
 
+    /** Count every divergent value (a missing subtree is one difference). Limit only the examples. */
+    private static function count_changes( $left, $right, string $path, string $uploads, array &$counts, array &$examples ): void {
+        if ( $left === $right ) { return; }
+        if ( is_array( $left ) && is_array( $right ) ) {
+            foreach ( $left + $right as $key => $_ ) {
+                $part = preg_match( '/^[a-zA-Z0-9_-]{1,80}$/D', (string) $key ) ? $key : '[field]';
+                $child = $path . '/' . $part;
+                if ( array_key_exists( $key, $left ) && array_key_exists( $key, $right ) ) {
+                    self::count_changes( $left[$key], $right[$key], $child, $uploads, $counts, $examples );
+                    continue;
+                }
+                ++$counts['other'];
+                if ( count( $examples['other'] ) < 20 ) {
+                    $examples['other'][] = [ 'path' => $child, 'change' => array_key_exists( $key, $left ) ? 'missing from save' : 'extra in save' ];
+                }
+            }
+            return;
+        }
+        $kind = 'other';
+        $image = '~^([^?#]+)\.(webp|jpe?g|png|avif|gif)$~iD';
+        if ( is_string( $left ) && is_string( $right ) && str_starts_with( $left, $uploads ) && str_starts_with( $right, $uploads ) && preg_match( $image, $left, $a ) && preg_match( $image, $right, $b ) && $a[1] === $b[1] && strtolower( $a[2] ) !== strtolower( $b[2] ) ) {
+            $kind = 'upload_extension_only';
+        }
+        ++$counts[$kind];
+        if ( count( $examples[$kind] ) < 20 ) {
+            $examples[$kind][] = [ 'path' => $path, 'expected' => self::shape( $left ), 'saved' => self::shape( $right ) ];
+        }
+    }
+
     public function inspect_saved( int $id, array $payload, ?array $before = null ): array {
         $raw = get_post_meta( $id, '_elementor_data', true );
         $saved = is_string( $raw ) ? json_decode( $raw, true ) : $raw;
@@ -515,7 +544,14 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
         $left = Nova_Bridge_Suite_Recipe_Engine::json( $expected );
         $right = Nova_Bridge_Suite_Recipe_Engine::json( $saved );
         if ( $left === $right ) { return $report + [ 'document' => 'matches' ]; }
-        $difference = self::first_difference( json_decode( $left, true ), json_decode( $right, true ), '/document' );
+        $left_tree = json_decode( $left, true );
+        $right_tree = json_decode( $right, true );
+        $counts = [ 'upload_extension_only' => 0, 'other' => 0 ];
+        $examples = [ 'upload_extension_only' => [], 'other' => [] ];
+        self::count_changes( $left_tree, $right_tree, '/document', rtrim( wp_get_upload_dir()['baseurl'], '/' ) . '/', $counts, $examples );
+        $report['difference_counts'] = $counts;
+        $report['first_20_examples_per_kind'] = $examples;
+        $difference = self::first_difference( $left_tree, $right_tree, '/document' );
         if ( isset( $difference['changed_url_parts'] ) && ! str_contains( $difference['path'], '[field]' ) ) {
             $copy = [ 'document' => $expected ];
             $value = Nova_Bridge_Suite_Recipe_Engine::get( [ 'document' => $saved ], $difference['path'], $found );
