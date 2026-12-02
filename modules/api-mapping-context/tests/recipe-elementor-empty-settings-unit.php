@@ -21,6 +21,17 @@ foreach ( [ false, 0, '0', [ 'color' => '' ], [ 'color' => '#fff' ] ] as $actual
 $metadata[$id]['_elementor_page_settings'] = ''; $payload['elementor_page_settings'] = [ 'color' => '#fff' ];
 check( is_wp_error( $adapter->verify_saved( $id, $payload ) ), 'Removing a real requested setting remains a verification failure.' );
 $payload['elementor_page_settings'] = [];
+$saved = $document;
+$saved[0]['isInner'] = false;
+$metadata[$id]['_elementor_data'] = json_encode( $saved );
+check( ! is_wp_error( $adapter->verify_saved( $id, $payload ) ), 'Elementor can serialize its implicit false container flag.' );
+$saved[0]['settings']['unexpected'] = 'changed';
+$metadata[$id]['_elementor_data'] = json_encode( $saved );
+check( is_wp_error( $adapter->verify_saved( $id, $payload ) ), 'A real content change alongside a default still fails readback.' );
+$saved = $document;
+$saved[0]['isInner'] = true;
+$metadata[$id]['_elementor_data'] = json_encode( $saved );
+check( is_wp_error( $adapter->verify_saved( $id, $payload ) ), 'A true container flag remains a material change.' );
 $metadata[$id]['_elementor_data'] = '[]';
 check( is_wp_error( $adapter->verify_saved( $id, $payload ) ), 'An empty settings representation never hides document changes.' );
 $metadata[$id]['_elementor_data'] = json_encode( $document ); $templates[$id] = 'different-template';

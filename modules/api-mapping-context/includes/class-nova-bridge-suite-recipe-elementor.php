@@ -434,11 +434,27 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
             return [ 'id' => (int) $id, 'post_id' => (int) $id, 'status' => 'draft', 'url' => get_permalink( $id ), 'edit_url' => get_edit_post_link( $id, 'raw' ), 'native_digest' => $verified['native_digest'] ];
         } );
     }
+    /** Elementor may serialize its implicit container default during native save. */
+    private static function expected_saved_nodes( array $expected, array $stored ): array {
+        foreach ( $expected as $index => $node ) {
+            $saved = $stored[$index] ?? null;
+            if ( ! is_array( $node ) || ! is_array( $saved ) ) { continue; }
+            if ( 'container' === ( $node['elType'] ?? '' ) && ! array_key_exists( 'isInner', $node ) && false === ( $saved['isInner'] ?? null ) ) {
+                $expected[$index]['isInner'] = false;
+            }
+            if ( ! empty( $node['elements'] ) && is_array( $node['elements'] ) && is_array( $saved['elements'] ?? null ) ) {
+                $expected[$index]['elements'] = self::expected_saved_nodes( $node['elements'], $saved['elements'] );
+            }
+        }
+        return $expected;
+    }
+
     public function verify_saved( int $id, array $writer_payload ) {
         return $this->safe( function () use ( $id, $writer_payload ) {
             if ( ! current_user_can( 'edit_post', $id ) ) { return $this->error( 'The saved native draft cannot be inspected with this permission.' ); }
             $raw = get_post_meta( $id, '_elementor_data', true ); $stored = is_array( $raw ) ? $raw : json_decode( (string) $raw, true );
-            if ( ! is_array( $stored ) || Nova_Bridge_Suite_Recipe_Engine::digest( $stored ) !== Nova_Bridge_Suite_Recipe_Engine::digest( $writer_payload['elementor_data'] ?? null ) || 'on' === get_post_meta( $id, '_et_pb_use_builder', true ) || 'builder' !== get_post_meta( $id, '_elementor_edit_mode', true ) ) { return $this->error( 'The complete native Elementor draft was not retained; reconcile this existing draft before retrying.' ); }
+            $expected = $writer_payload['elementor_data'] ?? null;
+            if ( ! is_array( $stored ) || ! is_array( $expected ) || Nova_Bridge_Suite_Recipe_Engine::digest( $stored ) !== Nova_Bridge_Suite_Recipe_Engine::digest( self::expected_saved_nodes( $expected, $stored ) ) || 'on' === get_post_meta( $id, '_et_pb_use_builder', true ) || 'builder' !== get_post_meta( $id, '_elementor_edit_mode', true ) ) { return $this->error( 'The complete native Elementor draft was not retained; reconcile this existing draft before retrying.' ); }
             if ( array_key_exists( 'elementor_document_settings', $writer_payload ) ) { $verified = \NOVA_Mapping_Elementor\Document_Presentation::verify( $id, $writer_payload['elementor_document_settings'] ); if ( is_wp_error( $verified ) ) { return $verified; } }
             elseif ( array_key_exists( 'elementor_page_settings', $writer_payload ) ) {
                 $actual = get_post_meta( $id, '_elementor_page_settings', true ); $expected = $writer_payload['elementor_page_settings'];

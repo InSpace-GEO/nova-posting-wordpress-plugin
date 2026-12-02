@@ -61,8 +61,8 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
         return Nova_WordPress_Environment::key( 'nova_layout_page_' . hash( 'sha256', $key ) );
     }
     /** Resolve a site-relative path without changing the authenticated snapshot. */
-    private static function target_url( $url, array $content, ?array &$network = null ) {
-        return Nova_Bridge_Suite_Stored_Layout_Language::delivery_url( $url, $content['language'], $network, true, $content );
+    private static function target_url( $url, array $content, ?array &$network = null, ?int &$linked_draft_id = null ) {
+        return Nova_Bridge_Suite_Stored_Layout_Language::delivery_url( $url, $content['language'], $network, true, $content, $linked_draft_id, true );
     }
     private static function decimal( $id ): bool { return is_string( $id ) && 1 === preg_match( '/^[1-9][0-9]{0,18}$/D', $id ); }
     private static function compare( string $a, string $b ): int { return strlen( $a ) <=> strlen( $b ) ?: strcmp( $a, $b ); }
@@ -96,7 +96,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
         return ! $post || 'trash' === $post->post_status;
     }
     private static function target( array $content, array $configuration, string $type, ?string &$demo_target_url = null, ?array &$network = null ): array {
-        $url = self::checked( self::target_url( $content['url'] ?? '', $content, $network ) );
+        $url = self::checked( self::target_url( $content['url'] ?? '', $content, $network, $linked_draft_id ) );
         $resource = 'post_type:' . $type;
         unset( $content['demo_target_url'] );
         $association = self::association( $content );
@@ -109,6 +109,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
             }
         }
         if ( $association ) {
+            if ( $linked_draft_id && $linked_draft_id !== (int) $association['post_id'] ) { self::fail( 'association', 'The linked WPML draft differs from the retained page.' ); }
             // Another mapping or content item may take the page over. Only an unfinished operation, or an
             // older or equal version of the same content item, is refused.
             $same_item = ( $association['template_id'] ?? '' ) === $configuration['template']['id'] && ( $association['content_item_id'] ?? '' ) === $content['content_item_id'];
@@ -143,6 +144,11 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
         }
         // Inspect canonical native URLs only: never infer a page from a matching leaf slug or redirect.
         $found = Nova_Bridge_Suite_Stored_Layout_Language::resolve( $url, $resource, $content['language'] );
+        if ( $linked_draft_id ) {
+            if ( is_wp_error( $found ) && 'nova_mapped_target_not_found' !== $found->get_error_code() ) { self::checked( $found ); }
+            if ( ! is_wp_error( $found ) && (int) $found['reference_id'] !== $linked_draft_id ) { self::fail( 'target', 'A different page claims the linked translation URL.' ); }
+            $found = [ 'reference_type' => 'post', 'reference_id' => $linked_draft_id ];
+        }
         if ( is_wp_error( $found ) ) {
             if ( $found->get_error_code() !== 'nova_mapped_target_not_found' ) { self::checked( $found ); }
             return self::creation_target( $type, $url, $content['language'], null );
@@ -403,7 +409,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
         else {
             $url = Nova_Bridge_Suite_Draft_Slug::permalink( $id );
             if ( '' === $url ) { self::fail( 'permalink', 'WordPress cannot verify the draft future permalink.' ); }
-            if ( isset( $plan['target']['native_language'] ) ) { $url = self::checked( Nova_Bridge_Suite_Stored_Layout_Language::draft_url( $url, $plan['target'] ) ); }
+            if ( isset( $plan['target']['native_language'] ) ) { $url = self::checked( Nova_Bridge_Suite_Stored_Layout_Language::draft_url( $url, $plan['target'], $id ) ); }
         }
         $actual = self::checked( Nova_Bridge_Suite_Mapped_Content_Target::normalize_url( $url ) );
         if ( $actual['identity'] !== $plan['target']['target_url'] && ! Nova_Bridge_Suite_Mapped_Content_Target::same_native_url( $actual['identity'], $plan['target']['target_url'], 'post_type:' . $plan['post_type'] ) ) { self::fail( 'permalink', 'The saved page URL differs from the delivery URL. Its ID was retained; no duplicate will be created.' ); }

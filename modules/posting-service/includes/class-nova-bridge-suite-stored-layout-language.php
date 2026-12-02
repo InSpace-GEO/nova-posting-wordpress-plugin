@@ -77,7 +77,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Language {
         return $base;
     }
 
-    private static function context( string $language, string $type = '', ?string $url = null, bool $resolve_delivery_host = false, bool $allow_missing_prefix = false, array $identity = [] ) {
+    private static function context( string $language, string $type = '', ?string $url = null, bool $resolve_delivery_host = false, bool $allow_missing_prefix = false, array $identity = [], bool $allow_shared_wpml = false ) {
         $provider = self::provider();
         $records = self::languages( $provider );
         if ( is_wp_error( $records ) ) { return $records; }
@@ -141,9 +141,61 @@ final class Nova_Bridge_Suite_Stored_Layout_Language {
                     }
                 }
             }
-            if ( ! $owners || $owners[max( array_keys( $owners ) )] !== [ $context['code'] ] ) { return self::error( 'The destination URL does not belong to the configured home for the requested language.' ); }
+            $owner_codes = $owners ? $owners[max( array_keys( $owners ) )] : [];
+            if ( $owner_codes !== [ $context['code'] ] ) {
+                if ( $allow_shared_wpml && $identity && 'wpml' === $provider && $owner_codes === [ self::native_default() ] ) {
+                    $source_code = $owner_codes[0];
+                    $id = Nova_Bridge_Suite_Translation_Source::shared_wpml_original( $identity, $context, $target, $source_code );
+                    if ( is_wp_error( $id ) ) { return $id; }
+                    if ( $id ) {
+                        $candidate = self::shared_wpml_destination( $id, $contexts[$source_code], $context, $target, $linked_id );
+                        if ( is_wp_error( $candidate ) ) { return $candidate; }
+                        foreach ( [ $url, $candidate ] as $address ) {
+                            $verified = Nova_WordPress_Delivery_Host::verify_network_destination( $address, Nova_WordPress_Delivery_Host::network_route() );
+                            if ( is_wp_error( $verified ) ) { return $verified; }
+                        }
+                        $resolved = self::context( $language, $type, $candidate, true );
+                        if ( ! is_wp_error( $resolved ) ) { $resolved['linked_draft_id'] = $linked_id; }
+                        return $resolved;
+                    }
+                }
+                return self::error( 'The destination URL does not belong to the configured home for the requested language.' );
+            }
         }
         return $context;
+    }
+
+    private static function wpml_post_url( int $id, array $context ) {
+        $context['post_type'] = get_post_type( $id );
+        if ( ! current_user_can( 'edit_post', $id ) || self::post_language( $id, $context ) !== $context['code'] ) { return self::error( 'The shared page language or permissions changed.' ); }
+        return self::in_language( $context, static function () use ( $id, $context ) {
+            if ( 'publish' === get_post_status( $id ) ) { return get_permalink( $id ); }
+            if ( 'draft' === get_post_status( $id ) ) {
+                $sample = Nova_Bridge_Suite_Draft_Slug::permalink( $id );
+                if ( $sample ) { return self::draft_url( $sample, [ 'native_language' => $context ] ); }
+            }
+            return self::error( 'The shared page has no verifiable native permalink.' );
+        } );
+    }
+
+    private static function shared_wpml_destination( int $id, array $source, array $destination, array $requested, ?int &$linked_id ) {
+        $url = self::wpml_post_url( $id, $source );
+        if ( is_wp_error( $url ) ) { return $url; }
+        $actual = Nova_Bridge_Suite_Mapped_Content_Target::normalize_url( $url );
+        $base = rtrim( $source['home'], '/' ) . '/';
+        if ( is_wp_error( $actual ) || $actual['identity'] !== $requested['identity'] || 0 !== strpos( $actual['identity'], $base ) ) { return self::error( 'The shared original no longer has the retained permalink.' ); }
+        $type = get_post_type( $id );
+        $linked = (int) apply_filters( 'wpml_object_id', $id, $type, false, $destination['code'] );
+        if ( $linked ) {
+            if ( get_post_type( $linked ) !== $type || (int) apply_filters( 'wpml_object_id', $linked, $type, false, $source['code'] ) !== $id ) { return self::error( 'WPML could not confirm the linked translation.' ); }
+            if ( 'publish' === get_post_status( $linked ) ) { return self::error( 'Use the explicit translation URL to update an already published translation.' ); }
+            $linked_id = $linked;
+            return self::wpml_post_url( $linked, $destination );
+        }
+        $candidate = rtrim( $destination['home'], '/' ) . '/' . substr( $actual['identity'], strlen( $base ) ) . '/';
+        $found = self::resolve( $candidate, 'post_type:' . $type, $destination['code'] );
+        if ( ! is_wp_error( $found ) ) { return self::error( 'The proposed translation URL already belongs to an unlinked page.' ); }
+        return 'nova_mapped_target_not_found' === $found->get_error_code() ? $candidate : $found;
     }
 
     public static function term_language_code( string $language, string $type ) {
@@ -210,15 +262,20 @@ final class Nova_Bridge_Suite_Stored_Layout_Language {
         return array_values( array_unique( $locales ) );
     }
 
-    public static function draft_url( string $sample, array $target ) {
+    public static function draft_url( string $sample, array $target, int $post_id = 0 ) {
         if ( ( $target['native_language']['provider'] ?? '' ) !== 'wpml' ) { return $sample; }
+        // After linking, a sample read in another language can point to the sibling's query URL.
+        if ( $post_id && ! empty( $target['native_language']['routing_version'] ) ) {
+            return self::wpml_post_url( $post_id, $target['native_language'] );
+        }
         // Core's sample permalink may reflect the admin language even after setting the post language.
         $url = apply_filters( 'wpml_permalink', $sample, $target['native_language']['code'] );
         return is_string( $url ) && '' !== $url ? $url : self::error( 'WPML did not return a sample permalink.' );
     }
 
-    public static function delivery_url( $url, string $language, ?array &$network = null, bool $allow_missing_prefix = false, array $identity = [] ) {
+    public static function delivery_url( $url, string $language, ?array &$network = null, bool $allow_missing_prefix = false, array $identity = [], ?int &$linked_draft_id = null, bool $allow_shared_wpml = false ) {
         $network = null;
+        $linked_draft_id = null;
         // The native original uses WordPress storage, but its public URL belongs to the provider's
         // source language. WordPress's interface locale may be completely different.
         if ( 'core' === self::provider() && ( class_exists( 'TRP_Translate_Press' ) || function_exists( 'weglot_get_service' ) || defined( 'GTRANSLATE_VERSION' ) ) ) {
@@ -238,8 +295,9 @@ final class Nova_Bridge_Suite_Stored_Layout_Language {
             // Every grouped item has its own intended URL. Preserve strict validation for those deliveries.
             $context = isset( $identity['url_family'] )
                 ? self::context( $language, '', $url, true )
-                : self::context( $language, '', $url, true, $allow_missing_prefix, $identity );
+                : self::context( $language, '', $url, true, $allow_missing_prefix, $identity, $allow_shared_wpml );
             if ( is_wp_error( $context ) ) { return $context; }
+            $linked_draft_id = $context['linked_draft_id'] ?? null;
             $url = $context['delivery_url'];
             if ( ! $relative ) { return $url; } // This URL was authorized by the provider's own home.
         } else {

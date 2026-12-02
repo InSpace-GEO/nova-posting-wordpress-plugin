@@ -15,7 +15,10 @@ function wpml_check( $condition, $message ) { ++$GLOBALS['checks']; if ( ! $cond
 function good( $value ) { wpml_check( ! is_wp_error( $value ), is_wp_error( $value ) ? $value->get_error_message() : 'Unexpected result' ); return $value; }
 function has_filter( $key ) { return $key === 'wpml_element_language_details'; }
 function home_url( $path = '/' ) { return $GLOBALS['installation'] . $path; }
-function get_option( $key, $default = null ) { return [ 'home' => $GLOBALS['stored_home'] ?? $GLOBALS['installation'], 'permalink_structure' => '/%postname%/' ][$key] ?? $default; }
+function get_option( $key, $default = null ) { return $GLOBALS['retained_options'][$key] ?? [ 'home' => $GLOBALS['stored_home'] ?? $GLOBALS['installation'], 'permalink_structure' => '/%postname%/' ][$key] ?? $default; }
+function get_post_type( $id ) { return $GLOBALS['posts'][$id]->post_type ?? false; }
+function get_post_status( $id ) { return $GLOBALS['posts'][$id]->post_status ?? false; }
+function get_post_meta( $id, $key, $single ) { return ''; }
 function is_multisite() { return isset( $GLOBALS['network_sites'] ); }
 function get_current_blog_id() { return 1; }
 function get_site() { return $GLOBALS['network_sites']['en.site.test']; }
@@ -158,4 +161,19 @@ $active['nl-be'] = [ 'default_locale' => 'nl_BE' ];
 $homes['nl-be'] = 'https://example.test/shop/be/';
 wpml_check( good( Language::language_home( 'nl_BE' ) ) === rtrim( $homes['nl-be'], '/' ), 'Exact Belgian locale wins over base Dutch' );
 wpml_check( is_wp_error( Language::language_home( 'nl-SR' ) ), 'Multiple Dutch slots block a regional fallback' );
+require_once dirname( __DIR__ ) . '/includes/class-nova-bridge-suite-translation-source.php';
+$identity = [ 'site_id' => 'fixture', 'url_id' => '123', 'content_item_id' => '2' ];
+$source_url = rtrim( $installation, '/' ) . '/source';
+$shared_path = wp_parse_url( $source_url, PHP_URL_PATH );
+wpml_check( is_wp_error( Language::delivery_url( $shared_path, 'de-DE', $network, true, $identity, $linked, true ) ), 'A shared path needs a committed source identity.' );
+$posts[71] = (object) [ 'post_name' => 'source', 'post_status' => 'publish', 'post_type' => 'post' ];
+$posts[72] = (object) [ 'post_name' => 'translated-slug', 'post_status' => 'publish', 'post_type' => 'post' ];
+$details[71] = [ 'trid' => 710, 'language_code' => 'en' ];
+$details[72] = [ 'trid' => 710, 'language_code' => 'de' ];
+$retained_options['nova_layout_page_' . hash( 'sha256', 'fixture:123:en-us' )] = [
+    'post_id' => 71, 'site_id' => 'fixture', 'url_id' => '123', 'content_item_id' => '1', 'state' => 'committed', 'language' => 'en-US',
+    'target' => [ 'target_url' => $source_url, 'native_language' => [ 'provider' => 'wpml', 'code' => 'en' ] ],
+];
+$blocked = Language::delivery_url( $shared_path, 'de-DE', $network, true, $identity, $linked, true );
+wpml_check( is_wp_error( $blocked ) && str_contains( $blocked->get_error_message(), 'already published' ), 'A shared original cannot authorize updating a live translation.' );
 echo "Stored-layout WPML checks: $checks passed.\n";
