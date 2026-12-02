@@ -499,18 +499,18 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
     }
 
     /** Count every divergent value (a missing subtree is one difference). Limit only the examples. */
-    private static function count_changes( $left, $right, string $path, string $uploads, array &$counts, array &$examples ): void {
+    private static function count_changes( $left, $right, string $path, string $uploads, array &$counts, array &$examples, int $limit = 20 ): void {
         if ( $left === $right ) { return; }
         if ( is_array( $left ) && is_array( $right ) ) {
             foreach ( $left + $right as $key => $_ ) {
                 $part = preg_match( '/^[a-zA-Z0-9_-]{1,80}$/D', (string) $key ) ? $key : '[field]';
                 $child = $path . '/' . $part;
                 if ( array_key_exists( $key, $left ) && array_key_exists( $key, $right ) ) {
-                    self::count_changes( $left[$key], $right[$key], $child, $uploads, $counts, $examples );
+                    self::count_changes( $left[$key], $right[$key], $child, $uploads, $counts, $examples, $limit );
                     continue;
                 }
                 ++$counts['other'];
-                if ( count( $examples['other'] ) < 20 ) {
+                if ( count( $examples['other'] ) < $limit ) {
                     $examples['other'][] = [ 'path' => $child, 'change' => array_key_exists( $key, $left ) ? 'missing from save' : 'extra in save' ];
                 }
             }
@@ -522,7 +522,7 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
             $kind = 'upload_extension_only';
         }
         ++$counts[$kind];
-        if ( count( $examples[$kind] ) < 20 ) {
+        if ( count( $examples[$kind] ) < $limit ) {
             $examples[$kind][] = [ 'path' => $path, 'expected' => self::shape( $left ), 'saved' => self::shape( $right ) ];
         }
     }
@@ -538,7 +538,13 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
             'saved_root_nodes' => is_array( $saved ) ? count( $saved ) : null,
         ];
         if ( ! is_array( $expected ) || ! is_array( $saved ) ) { return $report + [ 'document' => 'Missing or unreadable Elementor data.' ]; }
-        $report['native_save_verified'] = ! is_wp_error( $this->verify_saved( $id, $payload ) );
+        $verification = $this->verify_saved( $id, $payload );
+        $report['native_save_verified'] = ! is_wp_error( $verification );
+        if ( is_wp_error( $verification ) ) {
+            $detail = [ 'error' => $verification->get_error_message() ];
+            self::matches_saved_document( $expected, $saved, $payload, $id, $detail );
+            $report['verification_detail'] = $detail;
+        }
         $report['saved_document_matches_pre_write'] = null === $before ? null : Nova_Bridge_Suite_Recipe_Engine::digest( $before ) === Nova_Bridge_Suite_Recipe_Engine::digest( $saved );
         $expected = self::expected_saved_nodes( $expected, $saved );
         // Compare the same canonical JSON representation used by verify_saved().
@@ -588,22 +594,22 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
     }
 
     /** Normalize only editor row IDs, within the same ordered list of explicitly identified fields. */
-    private static function form_row_ids( array &$planned, array $saved, array &$changed, bool $rules = false ): void {
-        if ( ! Nova_Bridge_Suite_Recipe_Engine::list_array( $planned ) || array_keys( $planned ) !== array_keys( $saved ) ) { return; }
+    private static function form_row_ids( array &$planned, array $saved, array &$changed, bool $rules = false, ?array &$detail = null ): void {
+        if ( ! Nova_Bridge_Suite_Recipe_Engine::list_array( $planned ) || array_keys( $planned ) !== array_keys( $saved ) ) { if ( null !== $detail ) { $detail['form_row_check'][] = [ 'reason' => 'row order or count' ]; } return; }
         $seen_fields = []; $seen_old = []; $seen_new = [];
         foreach ( $planned as $i => $row ) {
             $other = $saved[$i];
             $old = $row['_id'] ?? null; $new = $other['_id'] ?? null;
-            if ( ! is_string( $old ) || ! is_string( $new ) || ! preg_match( '/^[a-f0-9]{7}$/D', $old ) || ! preg_match( '/^[a-f0-9]{7}$/D', $new ) || isset( $seen_old[$old] ) || isset( $seen_new[$new] ) ) { return; }
+            if ( ! is_string( $old ) || ! is_string( $new ) || ! preg_match( '/^[a-f0-9]{7}$/D', $old ) || ! preg_match( '/^[a-f0-9]{7}$/D', $new ) || isset( $seen_old[$old] ) || isset( $seen_new[$new] ) ) { if ( null !== $detail ) { $detail['form_row_check'][] = [ 'reason' => 'invalid or duplicate editor ID', 'row' => $i ]; } return; }
             $seen_old[$old] = $i; $seen_new[$new] = $i;
             if ( ! $rules ) {
                 $field = $row['custom_id'] ?? null;
-                if ( ! is_string( $field ) || '' === $field || $field !== ( $other['custom_id'] ?? null ) || isset( $seen_fields[$field] ) ) { return; }
+                if ( ! is_string( $field ) || '' === $field || $field !== ( $other['custom_id'] ?? null ) || isset( $seen_fields[$field] ) ) { if ( null !== $detail ) { $detail['form_row_check'][] = [ 'reason' => 'missing, changed or duplicate field name', 'row' => $i ]; } return; }
                 $seen_fields[$field] = true;
             }
         }
         foreach ( array_intersect_key( $seen_old, $seen_new ) as $key => $i ) {
-            if ( $seen_new[$key] !== $i ) { return; }
+            if ( $seen_new[$key] !== $i ) { if ( null !== $detail ) { $detail['form_row_check'][] = [ 'reason' => 'editor ID reused at another position', 'row' => $i ]; } return; }
         }
         foreach ( $planned as $i => &$row ) {
             if ( $row['_id'] !== $saved[$i]['_id'] ) {
@@ -611,36 +617,59 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
                 $row['_id'] = $saved[$i]['_id'];
             }
             if ( ! $rules && is_array( $row['cfef_repeater_data'] ?? null ) && is_array( $saved[$i]['cfef_repeater_data'] ?? null ) ) {
-                self::form_row_ids( $row['cfef_repeater_data'], $saved[$i]['cfef_repeater_data'], $changed, true );
+                self::form_row_ids( $row['cfef_repeater_data'], $saved[$i]['cfef_repeater_data'], $changed, true, $detail );
             }
         }
         unset( $row );
     }
 
-    private static function normalize_save( array &$nodes, array $saved, array &$changed ): void {
+    private static function normalize_save( array &$nodes, array $saved, array &$changed, ?array &$detail = null ): void {
         foreach ( $nodes as $i => &$node ) {
             $other = $saved[$i] ?? null;
             if ( ! is_array( $node ) || ! is_array( $other ) || ( $node['id'] ?? null ) !== ( $other['id'] ?? null ) ) { continue; }
             if ( 'form' === ( $node['widgetType'] ?? '' ) && 'form' === ( $other['widgetType'] ?? '' ) && is_array( $node['settings']['form_fields'] ?? null ) && is_array( $other['settings']['form_fields'] ?? null ) ) {
-                self::form_row_ids( $node['settings']['form_fields'], $other['settings']['form_fields'], $changed );
+                self::form_row_ids( $node['settings']['form_fields'], $other['settings']['form_fields'], $changed, false, $detail );
             }
             $image = $node['settings']['background_image'] ?? null;
             $other_image = $other['settings']['background_image'] ?? null;
             if ( is_array( $image ) && is_array( $other_image ) && self::same_background_attachment( $image, $other_image ) ) {
                 $node['settings']['background_image']['url'] = $other_image['url'];
+            } elseif ( null !== $detail && is_array( $image ) && is_array( $other_image ) && ( $image['url'] ?? null ) !== ( $other_image['url'] ?? null ) ) {
+                $attachment = (int) ( $image['id'] ?? 0 );
+                $meta = get_post_meta( $attachment, 'image_optimizer_metadata', true );
+                $original = $meta['original_data']['sizes']['full']['file'] ?? null;
+                $uploads = wp_get_upload_dir();
+                $detail['background_image_checks'][] = [
+                    'planned_id' => $attachment,
+                    'saved_id' => (int) ( $other_image['id'] ?? 0 ),
+                    'ids_match_exactly' => isset( $image['id'], $other_image['id'] ) && $image['id'] === $other_image['id'],
+                    'full_size_optimized' => in_array( 'full', (array) ( $meta['sizes_optimized'] ?? [] ), true ),
+                    'current_url_matches_plan' => $attachment > 0 && wp_get_attachment_url( $attachment ) === $image['url'],
+                    'optimizer_original_matches_saved_url' => is_string( $original ) && trailingslashit( $uploads['baseurl'] ) . $original === ( $other_image['url'] ?? null ),
+                    'original_file_exists' => is_string( $original ) && 0 === validate_file( $original ) && is_file( trailingslashit( $uploads['basedir'] ) . $original ),
+                ];
             }
-            if ( is_array( $node['elements'] ?? null ) && is_array( $other['elements'] ?? null ) ) { self::normalize_save( $node['elements'], $other['elements'], $changed ); }
+            if ( is_array( $node['elements'] ?? null ) && is_array( $other['elements'] ?? null ) ) { self::normalize_save( $node['elements'], $other['elements'], $changed, $detail ); }
         }
         unset( $node );
     }
 
-    private static function matches_saved_document( array $expected, array $saved, array $payload, int $id ): bool {
+    private static function matches_saved_document( array $expected, array $saved, array $payload, int $id, ?array &$detail = null ): bool {
         $expected = self::expected_saved_nodes( $expected, $saved );
         $actual = Nova_Bridge_Suite_Recipe_Engine::digest( $saved );
         if ( Nova_Bridge_Suite_Recipe_Engine::digest( $expected ) === $actual ) { return true; }
         $changed = [];
-        self::normalize_save( $expected, $saved, $changed );
-        if ( Nova_Bridge_Suite_Recipe_Engine::digest( $expected ) !== $actual ) { return false; }
+        self::normalize_save( $expected, $saved, $changed, $detail );
+        if ( Nova_Bridge_Suite_Recipe_Engine::digest( $expected ) !== $actual ) {
+            if ( null !== $detail ) {
+                $counts = [ 'upload_extension_only' => 0, 'other' => 0 ];
+                $examples = [ 'upload_extension_only' => [], 'other' => [] ];
+                self::count_changes( $expected, $saved, '/document', trailingslashit( wp_get_upload_dir()['baseurl'] ), $counts, $examples, 64 );
+                $detail['remaining_counts'] = $counts;
+                $detail['remaining_examples'] = $examples;
+            }
+            return false;
+        }
         if ( $changed ) {
             // A repeater ID can also be explicitly referenced by custom CSS or widget settings.
             $referenced = false;
@@ -650,7 +679,7 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
                 preg_match_all( '/(?<![a-zA-Z0-9_])[a-f0-9]{7}(?![a-zA-Z0-9_])/', $value, $tokens );
                 foreach ( $tokens[0] as $token ) { if ( isset( $changed[$token] ) ) { $referenced = true; return; } }
             } );
-            if ( $referenced ) { return false; }
+            if ( $referenced ) { if ( null !== $detail ) { $detail['editor_id_referenced'] = true; } return false; }
         }
         return true;
     }
