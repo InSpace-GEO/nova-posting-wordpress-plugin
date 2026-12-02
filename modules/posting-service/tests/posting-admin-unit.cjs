@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const source = fs.readFileSync(path.join(__dirname, '../../api-mapping-context/assets/posting-admin.js'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '../../api-mapping-context/assets/posting-recovery-admin.js'), 'utf8');
 let checks = 0;
 function check(condition, message) { checks++; assert.ok(condition, message); }
 class Element {

@@ -21,7 +21,7 @@ final class Nova_Bridge_Suite_Strategy_Admin {
 		wp_enqueue_script( 'nova-mapping-drafts', $base . 'assets/mapping-drafts.js', [], NOVA_BRIDGE_SUITE_VERSION . '.' . filemtime( $dir . 'mapping-drafts.js' ), true );
 		wp_enqueue_style( 'nova-strategy-mapping', $base . 'assets/strategy-admin.css', [], NOVA_BRIDGE_SUITE_VERSION . '.' . filemtime( $dir . 'strategy-admin.css' ) );
 		wp_enqueue_script( 'nova-strategy-mapping', $base . 'assets/strategy-admin.js', [ 'nova-mapping-drafts' ], NOVA_BRIDGE_SUITE_VERSION . '.' . filemtime( $dir . 'strategy-admin.js' ), true );
-		wp_enqueue_script( 'nova-posting-admin', $base . 'assets/posting-admin.js', [ 'nova-strategy-mapping' ], NOVA_BRIDGE_SUITE_VERSION . '.' . filemtime( $dir . 'posting-admin.js' ), true );
+		wp_enqueue_script( 'nova-posting-admin', $base . 'assets/posting-recovery-admin.js', [ 'nova-strategy-mapping' ], hash_file( 'sha256', $dir . 'posting-recovery-admin.js' ), true );
 		wp_localize_script( 'nova-strategy-mapping', 'NovaStrategyAdmin', [
 			'url' => esc_url_raw( rest_url( 'nova-bridge/v1/strategy' ) ),
 			'mappingUrl' => esc_url_raw( rest_url( 'nova-bridge/v1/mapping' ) ),
