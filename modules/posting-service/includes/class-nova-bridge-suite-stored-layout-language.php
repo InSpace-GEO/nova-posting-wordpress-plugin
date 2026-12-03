@@ -191,6 +191,13 @@ final class Nova_Bridge_Suite_Stored_Layout_Language {
             $url = self::wpml_post_url( $linked, $destination );
             if ( is_wp_error( $url ) ) { return $url; }
             if ( 'publish' === get_post_status( $linked ) ) {
+                // WPML can rewrite a translated page's parent during the native save.
+                // Keep its existing permalink when the two hierarchies intentionally differ.
+                if ( get_post_type_object( $type )->hierarchical && apply_filters( 'wpml_sync_parent_for_post_type', get_option( 'icl_sitepress_settings', [] )['sync_page_parent'] ?? false, $type ) ) {
+                    $source_parent = (int) get_post( $id )->post_parent;
+                    $translated_parent = $source_parent ? (int) apply_filters( 'wpml_object_id', $source_parent, $type, false, $destination['code'] ) : 0;
+                    if ( $translated_parent !== (int) get_post( $linked )->post_parent ) { return self::error( 'WPML parent synchronization could change the existing translation URL. Check the linked parent pages before updating.' ); }
+                }
                 $resource = 'post_type:' . $type;
                 $url = Nova_Bridge_Suite_Mapped_Content_Target::native_url( $resource, 'post', $linked );
                 if ( is_wp_error( $url ) ) { return $url; }
@@ -508,7 +515,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Language {
         if ( $original === $code ) {
             // WPML can mark a lone first delivery as a translation of an original that has not arrived yet.
             // Attach that translation to the incoming original's group. Passing its own language to WPML is a no-op.
-            if ( ! empty( $current['source_language_code'] ) ) { return self::error( 'WPML did not identify the incoming post as the translation groupâ€™s original.' ); }
+            if ( ! empty( $current['source_language_code'] ) ) { return self::error( 'WPML did not identify the incoming post as the translation groupÃ¢â‚¬â„¢s original.' ); }
             $link = [ 'element_id' => $sibling_id, 'element_type' => 'post_' . $type, 'trid' => (int) $current['trid'], 'language_code' => $source_code, 'source_language_code' => $code ];
         }
         if ( ! $save ) { return true; }
