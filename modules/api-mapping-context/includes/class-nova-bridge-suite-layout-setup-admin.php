@@ -73,7 +73,7 @@ final class Nova_Bridge_Suite_Layout_Setup_Admin {
         }
         wp_enqueue_style( 'nova-layout-brand', $base . 'mapping-brand.css', $dependencies, (string) filemtime( $directory . 'mapping-brand.css' ) );
         if ( 'nova-connection' === ( $_GET['tab'] ?? '' ) ) {
-            wp_enqueue_script( 'nova-posting-admin', $base . 'posting-admin.js', [], (string) filemtime( $directory . 'posting-admin.js' ), true );
+            wp_enqueue_script( 'nova-posting-admin', $base . 'posting-recovery-admin.js', [], hash_file( 'sha256', $directory . 'posting-recovery-admin.js' ), true );
             wp_localize_script( 'nova-posting-admin', 'NovaStrategyAdmin', [ 'postingUrl' => esc_url_raw( rest_url( 'nova-bridge/v1/posting' ) ), 'nonce' => wp_create_nonce( 'wp_rest' ) ] );
         }
     }

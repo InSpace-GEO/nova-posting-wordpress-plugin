@@ -40,6 +40,57 @@ final class Nova_Bridge_Suite_Elementor_Reusable {
         $settings = get_post_meta( $ref['id'], '_elementor_page_settings', true );
         return [ 'nodes' => $nodes, 'label' => $post->post_title ?: $label, 'kind' => $kind, 'custom_css' => is_string( $settings['custom_css'] ?? null ) ? $settings['custom_css'] : '' ];
     }
+    public static function linked_widget( int $source, string $language ): int {
+        $peer = (int) apply_filters( 'wpml_object_id', $source, 'elementor_library', false, $language );
+        return $peer !== $source ? $peer : 0;
+    }
+
+    /** Published library widgets can be selected across WPML languages, including unlinked widgets. */
+    public static function fallback_choices( array $blocks ): array {
+        if ( ! array_filter( $blocks, static fn( $b ) => 'global' === $b['kind'] && 'linked' === $b['mode'] ) ) { return []; }
+        $posts = get_posts( [ 'post_type' => 'elementor_library', 'post_status' => 'publish', 'posts_per_page' => -1, 'orderby' => 'title', 'order' => 'ASC', 'suppress_filters' => true, 'meta_key' => '_elementor_template_type', 'meta_value' => 'widget', 'has_password' => false ] );
+        $choices = [];
+        foreach ( $posts as $post ) {
+            if ( ! current_user_can( 'read_post', $post->ID ) ) { continue; }
+            try { $library = self::library( [ 'id' => $post->ID, 'kind' => 'global' ] ); }
+            catch ( InvalidArgumentException $error ) { continue; }
+            $choices[] = [ 'id' => $post->ID, 'label' => $library['label'], 'type' => $library['nodes'][0]['widgetType'] ?? '' ];
+        }
+        return $choices;
+    }
+
+    /** Only replace the reference on the page. The library widgets themselves remain shared. */
+    public static function localized_widgets( array $blueprint, array $fallbacks, array $catalog, string $locale, bool $checking = false ): array {
+        require_once dirname( __DIR__, 2 ) . '/posting-service/includes/class-nova-wordpress-native-language.php';
+        $language = Nova_WordPress_Native_Language::code( $locale, $catalog );
+        foreach ( $fallbacks as $path => $selection ) {
+            if ( ! is_string( $path ) || ! preg_match( '~^/document/[0-9]+(?:/elements/[0-9]+)*$~D', $path ) || ! is_array( $selection['languages'] ?? null ) ) { self::fail( 'Invalid localized global widget selection.' ); }
+            $node = Nova_Bridge_Suite_Recipe_Engine::get( $blueprint, $path );
+            $ref = is_array( $node ) ? self::reference( $node ) : null;
+            if ( 'global' !== ( $ref['kind'] ?? '' ) || ! $ref['id'] || $ref['id'] !== ( $selection['source'] ?? null ) ) { self::fail( 'The global widget changed. Review its language selections.' ); }
+            foreach ( $selection['languages'] as $code => $id ) {
+                $rows = array_filter( $catalog, static fn( $r ) => $r['code'] === $code );
+                if ( count( $rows ) !== 1 || ( 'auto' !== $id && ( ! is_int( $id ) || $id <= 0 || $id === $ref['id'] ) ) ) { self::fail( 'Select another published widget for a configured language.' ); }
+                if ( ! $checking && $code !== $language ) { continue; }
+                $dest = $id;
+                if ( ! $checking ) {
+                    $peer = self::linked_widget( $ref['id'], $code );
+                    if ( $peer ) { $dest = $peer; }
+                }
+                if ( 'auto' === $dest ) { continue; }
+                $source = self::library( $ref );
+                $alternate = self::library( [ 'id' => $dest, 'kind' => 'global' ] );
+                if ( empty( $source['nodes'][0]['widgetType'] ) || $source['nodes'][0]['widgetType'] !== ( $alternate['nodes'][0]['widgetType'] ?? null ) ) { self::fail( 'Choose a published global widget of the same Elementor widget type.' ); }
+                if ( $checking ) { continue; }
+                $node['templateID'] = is_string( $node['templateID'] ) ? (string) $dest : $dest;
+                $node['settings'] = [];
+                unset( $node['draft'] );
+                Nova_Bridge_Suite_Recipe_Engine::put( $blueprint, $path, $node );
+            }
+        }
+        return $blueprint;
+    }
+
     /** Scan copy where each kept-shared component is one opaque, already verified node. */
     public static function shallow_blueprint( array $blueprint ): array {
         $walk = static function ( array $nodes ) use ( &$walk ): array {
@@ -99,7 +150,7 @@ final class Nova_Bridge_Suite_Elementor_Reusable {
                     $label = self::name( $ref ); $reason = ! empty( $node['draft'] ) ? 'This example has local draft changes. Keep shared uses the published library content; create an independent copy to retain these draft values.' : ''; $valid = true;
                     try { $library = self::library( $ref ); $label .= ' · ' . $library['label']; self::validation_blueprint( [ 'document' => [ $node ] ] ); }
                     catch ( InvalidArgumentException $e ) { $reason = $e->getMessage(); $valid = false; }
-                    $items[] = [ 'target' => $target, 'label' => $label, 'kind' => $ref['kind'], 'mode' => 'linked', 'expandable' => $valid, 'reason' => $reason ];
+                    $items[] = [ 'target' => $target, 'label' => $label, 'kind' => $ref['kind'], 'source_id' => $ref['id'], 'widget_type' => $valid ? ( $library['nodes'][0]['widgetType'] ?? '' ) : '', 'mode' => 'linked', 'expandable' => $valid, 'reason' => $reason ];
                 }
                 if ( ! $ref ) { $walk( $node['elements'] ?? [], $target . '/elements' ); }
             }

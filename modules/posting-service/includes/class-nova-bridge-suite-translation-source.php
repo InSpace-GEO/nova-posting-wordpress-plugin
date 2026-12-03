@@ -111,6 +111,22 @@ final class Nova_Bridge_Suite_Translation_Source {
         return $records;
     }
 
+    /** Only a committed original for this same site and URL can authorize WPML shared-path routing. */
+    public static function shared_wpml_original( array $identity, array $context, array $requested, string $source_code ) {
+        if ( isset( $identity['url_family'] ) || empty( $identity['site_id'] ) || empty( $identity['url_id'] ) || empty( $identity['content_item_id'] ) ) { return null; }
+        $matches = [];
+        $records = self::records( $identity, Nova_Bridge_Suite_Stored_Layout_Language::sibling_locales( [ 'native_language' => $context ] ) );
+        foreach ( $records as $id => $row ) {
+            $target = $row['target'] ?? [];
+            $native = $target['native_language'] ?? [];
+            if ( isset( $row['url_family'] ) || empty( $row['content_item_id'] ) || $row['content_item_id'] === $identity['content_item_id']
+                || ( $native['provider'] ?? '' ) !== 'wpml' || ( $native['code'] ?? '' ) !== $source_code
+                || ( $target['target_url'] ?? '' ) !== $requested['identity'] ) { continue; }
+            $matches[] = (int) $id;
+        }
+        return count( $matches ) > 1 ? self::group_error( 'The shared URL identifies more than one original.' ) : ( $matches[0] ?? null );
+    }
+
     public static function shared_polylang_url( array $identity, array $context, array $requested ) {
         if ( isset( $identity['url_family'] ) || empty( $identity['site_id'] ) || empty( $identity['url_id'] ) || empty( $identity['content_item_id'] ) ) { return null; }
         $siblings = self::records( $identity, Nova_Bridge_Suite_Stored_Layout_Language::sibling_locales( [ 'native_language' => $context ] ) );

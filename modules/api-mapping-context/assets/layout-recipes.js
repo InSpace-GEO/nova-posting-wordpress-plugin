@@ -179,7 +179,7 @@
 			else { feedback( 'Creation default saved locally. Its posting-service default has not been confirmed.' + ( result.posting_support && result.posting_support.supported === false && result.posting_support.reason ? ' ' + result.posting_support.reason : '' ) ); }
 		}
 		async function run( callback, showAtSave ) { if ( state.busy ) { return; } state.busy = true; state.builderConflict = []; feedback( '', false ); emit(); try { await callback(); } catch ( error ) { if ( error && error.code === 'nova_recipe_builder_ambiguous' && error.data && Array.isArray( error.data.detected_builders ) ) { state.builderConflict = error.data.detected_builders.filter( function ( id ) { return typeof id === 'string' && supportedBuilder( id ); } ); } feedback( message( error ), true ); } finally { state.feedbackAtSave = !! showAtSave; state.busy = false; emit(); } }
-		function resetDesign() { state.termLocale = ""; feedback( '', false ); state.articlePreview = null; state.design = null; state.recipe = null; state.customDesign = null; state.customEnabled = false; state.declaredTermFields = {}; state.regionMeta = {}; state.id = ''; state.revision = 0; state.postingSync = null; state.postingSupport = null; state.baseline = ''; state.highestStep = 2; invalidate(); }
+		function resetDesign() { state.termLocale = ""; state.widgetLocale = ""; feedback( '', false ); state.articlePreview = null; state.design = null; state.recipe = null; state.customDesign = null; state.customEnabled = false; state.declaredTermFields = {}; state.regionMeta = {}; state.id = ''; state.revision = 0; state.postingSync = null; state.postingSupport = null; state.baseline = ''; state.highestStep = 2; invalidate(); }
 		async function regionMetadata( recipe, design, parent, variant, chain, variants ) { for ( var region of recipe.regions || [] ) { var payload = { design: { blueprint: design.blueprint, seal: design.seal, builder: design.builder }, target: region.target, start: region.start, count: region.count, prototype_start: region.prototype_start === undefined ? region.start : region.prototype_start, prototype_count: region.prototype_count === undefined ? 1 : region.prototype_count, source: region.source, kind: region.kind, label: region.label }; if ( parent ) { payload.parent_region = parent; payload.parent_chain = copy( chain || [ parent ] ); payload.parent_variants = copy( variants || payload.parent_chain.map( function () { return null; } ) ); payload.parent_variants[ payload.parent_variants.length - 1 ] = variant || null; if ( variant ) { payload.variant = variant; } } if ( payload.count === 0 ) { delete payload.prototype_start; delete payload.prototype_count; } var result = await request( '/region', payload ); if ( ! result || ! result.region ) { throw new Error( 'The saved native region could not be inspected. Your saved template is retained.' ); } state.regionMeta[ region.id ] = { limits: copy( result.collection_limits || {} ), fields: copy( result.fields || [] ), containers: copy( result.containers || [] ), sources: sources( result.sources || design.sources ), layouts: copy( result.layouts || [] ), variants_meta: copy( result.variants_meta || {} ) }; await regionMetadata( region.prototype, design, region, undefined, ( chain || [] ).concat( [ region ] ), ( payload.parent_variants || [] ).concat( [ null ] ) ); for ( var name of Object.keys( region.variants || {} ) ) { await regionMetadata( region.variants[ name ], design, region, name, ( chain || [] ).concat( [ region ] ), ( payload.parent_variants || [] ).concat( [ null ] ) ); } } }
 		async function applyPresentationSelection() {
 			var design = state.design, keys = design.pendingPresentationKeys;
@@ -312,7 +312,8 @@
 				var priorSource = state.design.source_reference, nextSource = result.source_reference;
 				if ( priorSource && ( ! nextSource || nextSource.reference_id !== priorSource.reference_id || nextSource.reference_type !== priorSource.reference_type || nextSource.resource_id !== priorSource.resource_id ) ) { throw new Error( 'The captured block belongs to a different example. Your existing mapping is retained.' ); }
 				if ( ( state.recipe.bindings || [] ).some( function ( binding ) { return ! result.fields.some( function ( field ) { return field.target === binding.target && field.writable !== false && fieldFormats( field ).includes( binding.format ); } ); } ) ) { throw new Error( 'An existing mapped field changed while capturing the shared component. Your mapping is retained; capture the example again before continuing.' ); }
-				state.recipe.blueprint = copy( result.blueprint ); state.design = result; invalidate(); state.highestStep = Math.min( state.highestStep, STEPS.length ); state.step = 3;
+				if ( state.recipe.widget_fallbacks ) { delete state.recipe.widget_fallbacks[target]; if ( ! Object.keys( state.recipe.widget_fallbacks ).length ) { delete state.recipe.widget_fallbacks; } }
+                state.recipe.blueprint = copy( result.blueprint ); state.design = result; invalidate(); state.highestStep = Math.min( state.highestStep, STEPS.length ); state.step = 3;
 				feedback( state.builder === 'elementor' ? 'Independent copy created for mapping. Each delivered page gets its own copy; the shared original and its other instances are never edited. Choose its fields below, then save.' : 'UX Block captured in this template. Choose which of its fields NOVA may change, then save. Other blocks remain linked.' );
 			} ); },
 			includeCustom: function ( enabled ) { return run( async function () {
@@ -354,14 +355,14 @@
 			}, true ); },
 			syncSaved: function ( replaceDefault ) { return run( async function () { if ( ! state.id || dirty() ) { throw new Error( 'Save your current edits before synchronizing the saved revision.' ); } var payload = { id: state.id, revision: state.revision }; if ( replaceDefault !== true ) { replacementApprovals = []; } if ( replaceDefault === true ) { var replacement = defaultReplacement( state ); if ( ! replacement ) { throw new Error( 'Synchronize the saved revision to review its current default before replacing it.' ); } replacementApprovals = replacementApprovals.filter( function ( item ) { return item.defaults_revision === replacement.defaults_revision && item.page_type !== replacement.page_type; } ); replacementApprovals.push( copy( replacement ) ); if ( replacementApprovals.length === 1 ) { payload.replace_default = copy( replacement ); } else { payload.replace_defaults = copy( replacementApprovals ); } } var result = await request( '/sync', payload ); if ( ! result || result.id !== state.id || result.revision !== state.revision || ! result.posting_sync ) { throw new Error( 'The saved revision synchronization could not be verified.' ); } syncFeedback( result ); }, true ); },
             previewArticle: function () { return run( async function () {
-                var result = await request( '/preview', { recipe: copy( state.recipe ), seal: state.design.seal, resource_id: state.resourceId, term_locale: state.termLocale || '', input: { content: copy( state.content ) } } );
+                var result = await request( '/preview', { recipe: copy( state.recipe ), seal: state.design.seal, resource_id: state.resourceId, term_locale: state.termLocale || '', widget_locale: state.widgetLocale || '', input: { content: copy( state.content ) } } );
                 if ( ! result || typeof result.preview_document !== 'string' ) { throw new Error( 'The article preview could not be verified.' ); }
                 state.articlePreview = result.preview_document; feedback( ( result.warnings || [] ).join( ' ' ) );
             } ); },
             previewHalo: function () { return run( async function () {
                 if ( ! state.recipe ) { throw new Error( 'Choose a HALO layout first.' ); }
                 seedSavedSamples();
-                var result = await request( '/preview', { recipe: copy( state.recipe ), seal: state.design.seal, resource_id: state.resourceId, term_locale: state.termLocale || '', input: { content: copy( state.content ) } } );
+                var result = await request( '/preview', { recipe: copy( state.recipe ), seal: state.design.seal, resource_id: state.resourceId, term_locale: state.termLocale || '', widget_locale: state.widgetLocale || '', input: { content: copy( state.content ) } } );
                 if ( ! result || typeof result.preview_document !== 'string' ) { throw new Error( 'The HALO preview could not be verified.' ); }
                 state.haloPreview = result.preview_document;
             } ); },
@@ -669,13 +670,62 @@
 		function reviewDraftPanel( result ) { var panel = node( 'section', undefined, 'nlr-feedback nlr-draft-result' ), id = Number( result.id || result.post_id ); panel.append( node( 'h3', 'Native review draft #' + id ), help( 'Open the completed draft to review its saved native layout. Keep editing your template below.' ) ); var links = node( 'div', undefined, 'nlr-draft-links' ); [ [ 'edit_url', 'Open WordPress draft' ], [ result.view_url ? 'view_url' : 'preview_url', 'Preview draft' ] ].forEach( function ( entry ) { if ( result[ entry[0] ] ) { var link = node( 'a', entry[1], 'button' ); link.href = result[ entry[0] ]; link.target = '_blank'; link.rel = 'noopener'; links.append( link ); } } ); panel.append( links ); return panel; }
 		function reusableBlocksEditor() {
 			var state = controller.state, blocks = state.design.reusable_blocks || [], wrap = node( 'section', undefined, 'nlr-panel nlr-reusable-blocks' );
-			wrap.append( node( 'h3', state.builder === 'elementor' ? 'Shared Elementor components' : 'Reusable UX Blocks' ), help( 'Keep shared content linked when NOVA should not change it. Capture an individual block to store its current layout here and choose fields to map.' ) );
-			blocks.forEach( function ( block ) {
+			wrap.append( node( 'h3', state.builder === 'elementor' ? 'Shared Elementor components' : 'Reusable UX Blocks' ) );
+            if ( state.builder !== 'elementor' ) { wrap.append( help( 'Keep shared content linked when NOVA should not change it. Capture an individual block to store its current layout here and choose fields to map.' ) ); }
+            blocks.forEach( function ( block ) {
 				var row = node( 'section', undefined, 'nlr-reusable-block' ), linked = block.mode === 'linked';
-				row.append( node( 'h4', block.label || 'UX Block ' + ( block.reference || '' ) ), node( 'strong', linked ? ( state.builder === 'elementor' ? 'Keep shared — fields are protected' : 'Keep linked' ) : ( state.builder === 'elementor' ? 'Independent copy for mapping' : 'Captured for mapping' ) ) );
-				row.append( help( state.builder === 'elementor' ? ( linked ? 'This global widget or saved template is shared across pages. NOVA keeps it unchanged. To map its fields, create an independent copy; this will not edit the shared original or its other instances.' : 'Each delivered page gets its own native copy. Shared edits no longer affect this copy, and NOVA never edits the original library component.' ) : linked ? 'This unchanged block uses the reusable source at render time. Keep that UX Block available; edits to it will also appear on these pages.' : 'This copy is stored in the template. Its mapped fields no longer depend on the original UX Block. Any nested blocks marked Keep linked remain shared.' ) );
-				if ( block.reason ) { row.append( help( block.reason ) ); }
-				if ( linked ) { row.append( button( state.builder === 'elementor' ? 'Create independent copy for mapping' : 'Capture for mapping', function () { controller.captureReusableBlock( block.target ); }, false, state.busy || block.expandable === false ) ); }
+				if ( state.builder !== 'elementor' ) {
+                    row.append( node( 'h4', block.label || 'UX Block ' + ( block.reference || '' ) ), node( 'strong', linked ? 'Keep linked' : 'Captured for mapping' ) );
+                    row.append( help( linked ? 'This unchanged block uses the reusable source at render time. Keep that UX Block available; edits to it will also appear on these pages.' : 'This copy is stored in the template. Its mapped fields no longer depend on the original UX Block. Any nested blocks marked Keep linked remain shared.' ) );
+                } else {
+                    row.append( node( 'h4', block.label || 'Shared component' ) );
+                    if ( ! linked ) { row.append( help( 'This page uses an independent copy.' ) ); }
+                }
+                var locales = state.design.locale_preservation || {}, choices = state.design.global_widget_choices || [];
+                if ( state.recipe.mode === 'static' && linked && block.kind === 'global' && locales.provider === 'wpml' ) {
+                    var widget = contentValue( state.recipe.blueprint, block.target ) || {};
+                    var sourceId = Number( block.source_id || widget.templateID );
+                    var sourceChoice = choices.find( function ( item ) { return Number( item.id ) === sourceId; } );
+                    var widgetType = block.widget_type || ( sourceChoice && sourceChoice.type );
+                    ( locales.catalog || [] ).filter( function ( lang ) { return lang.locale !== locales.source_locale && !( block.linked_languages || [] ).includes( lang.code ); } ).forEach( function ( lang ) {
+                        var languageName = lang.locale;
+                        try {
+                            var tag = lang.locale.replace( /_/g, '-' ), base = tag.split( '-' )[0];
+                            var regional = locales.catalog.some( function ( other ) { return other.code !== lang.code && other.locale.split( /[-_]/ )[0] === base; } );
+                            languageName = new Intl.DisplayNames( [ doc.documentElement.lang || 'en' ], { type: 'language' } ).of( regional ? tag : base );
+                        } catch ( error ) { /* Keep the native locale label where display names are unavailable. */ }
+                        var configured = ( state.recipe.widget_fallbacks || {} )[block.target];
+                        var current = configured && configured.languages[lang.code] || '';
+                        var options = [ { value: '', label: 'Use the original widget' } ].concat( choices.filter( function ( item ) { return item.type === widgetType && Number( item.id ) !== sourceId; } ).map( function ( item ) { return { value: String( item.id ), label: item.label + ' (#' + item.id + ')' }; } ) );
+                        if ( current && ! options.some( function ( item ) { return item.value === String( current ); } ) ) { options.push( { value: String( current ), label: 'Widget #' + current } ); }
+                        function setWidget( value ) {
+                            controller.edit( function () {
+                                var fallbacks = state.recipe.widget_fallbacks || {}, selection = fallbacks[block.target] || { source: sourceId, languages: {} };
+                                if ( value ) { selection.languages[lang.code] = Number( value ); fallbacks[block.target] = selection; }
+                                else { delete selection.languages[lang.code]; if ( ! Object.keys( selection.languages ).length ) { delete fallbacks[block.target]; } }
+                                if ( Object.keys( fallbacks ).length ) { state.recipe.widget_fallbacks = fallbacks; } else { delete state.recipe.widget_fallbacks; }
+                                state.widgetLocale = lang.code;
+                            } );
+                        }
+                        var selector = select( options.concat( [ { value: 'manual', label: 'Enter a template ID…' } ] ), String( current ), function ( value ) {
+                            manual.hidden = value !== 'manual';
+                            if ( manual.hidden ) { setWidget( value ); } else { idInput.focus(); }
+                        } );
+                        row.append( field( languageName + ' pages', selector, 'Choose what to show when there is no linked translation.' ) );
+                        var manual = node( 'div' ), idInput = node( 'input' );
+                        idInput.type = 'number'; idInput.min = '1'; idInput.step = '1'; idInput.required = true;
+                        manual.hidden = true; manual.append( field( 'Global widget ID', idInput ), button( 'Use this widget', function () {
+                            if ( idInput.reportValidity() && Number.isSafeInteger( Number( idInput.value ) ) ) { setWidget( idInput.value ); }
+                        }, false ) ); row.append( manual );
+                    } );
+                }
+                if ( block.reason ) { row.append( help( block.reason ) ); }
+				if ( linked ) {
+                    var copyButton = button( state.builder === 'elementor' ? 'Create independent copy for mapping' : 'Capture for mapping', function () { controller.captureReusableBlock( block.target ); }, false, state.busy || block.expandable === false );
+                    if ( state.builder === 'elementor' ) {
+                        var settings = node( 'details' ); settings.append( node( 'summary', 'More options' ), copyButton ); row.append( settings );
+                    } else { row.append( copyButton ); }
+                }
 				wrap.append( row );
 			} );
 			return wrap;

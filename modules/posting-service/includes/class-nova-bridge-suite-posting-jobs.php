@@ -383,6 +383,19 @@ class Nova_Bridge_Suite_Posting_Jobs {
         return 1 === $changed ? true : $this->error( 'lease_lost' );
     }
 
+    public function inspect_elementor( int $id, string $site_id ) {
+        $row = $this->db->get_row( $this->db->prepare(
+            "SELECT operation_id, payload FROM {$this->table} WHERE id=%d AND site_id=%s AND protocol=%s AND state='blocked' AND phase='applying'",
+            $id, $site_id, self::PROTOCOL
+        ), ARRAY_A );
+        $payload = json_decode( $row['payload'] ?? '', true );
+        $plan = $payload['plan'] ?? null;
+        if ( ! $site_id || ! is_array( $plan ) || ( $payload['native_writer'] ?? '' ) !== 'stored_layout_v3' || ( $plan['site_id'] ?? '' ) !== $site_id || ( $plan['builder'] ?? 'elementor' ) !== 'elementor' ) {
+            return new WP_Error( 'nova_inspection_unavailable', 'No blocked Elementor save is available for this delivery.', [ 'status' => 404 ] );
+        }
+        return Nova_Bridge_Suite_Stored_Layout_Writer::inspect_elementor( $plan, $row['operation_id'] );
+    }
+
     public function resume( int $id, string $site_id ) {
         $changed = $this->db->query( $this->db->prepare( "UPDATE {$this->table} SET state='ready',attempts=0,next_attempt=0,last_error='',updated_at=%d WHERE id=%d AND site_id=%s AND protocol=%s AND identity_conflict=0 AND state='blocked' AND lease_until=0", time(), $id, $site_id, self::PROTOCOL ) );
         return 1 === $changed ? true : new WP_Error( 'nova_posting_resume_conflict', 'Only a blocked delivery for this installation can be resumed.', [ 'status' => 409 ] );
