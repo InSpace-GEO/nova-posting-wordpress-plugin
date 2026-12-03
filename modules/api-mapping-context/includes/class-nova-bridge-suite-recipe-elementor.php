@@ -237,16 +237,23 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
             $scan = static function ( $value, string $key = '' ) use ( &$scan, &$anchors, &$links ) { if ( is_array( $value ) ) { foreach ( $value as $name => $child ) { $scan( $child, (string) $name ); } } elseif ( is_string( $value ) ) { if ( 'url' === $key && 0 === strpos( $value, '#' ) ) { $links[] = substr( $value, 1 ); } if ( in_array( $key, [ 'title', 'editor', 'html', 'tab_title', 'tab_content' ], true ) ) { foreach ( self::html_anchors( $value ) as $anchor ) { $anchors[ $anchor ] = true; } preg_match_all( '/(?<![a-zA-Z0-9_:\-])href\s*=\s*([\x22\x27])#([^\x22\x27]+)\1/i', $value, $matches ); foreach ( $matches[2] as $anchor ) { $links[] = html_entity_decode( $anchor, ENT_QUOTES | ENT_HTML5, 'UTF-8' ); } } } }; $scan( $node['settings'] );
         } ); return [ 'anchors' => $anchors, 'links' => $links ];
     }
-    private function rebase( array $nodes, string $seed, bool $anchors, &$identity = null ): array {
+    private function rebase( array $nodes, string $seed, bool $anchors, &$identity = null, bool $preserve_shared_settings = false ): array {
         $ids = []; $anchor_map = []; $allocated = [];
         $allocate = static function ( string $identity ) use ( $seed, &$allocated ) { $salt = 0; do { $id = substr( hash( 'sha256', $seed . '/' . $identity . '/' . $salt++ ), 0, 7 ); } while ( isset( $allocated[ $id ] ) ); $allocated[ $id ] = true; return $id; };
         $this->walk( $nodes, function ( $node, $path ) use ( &$ids, &$anchor_map, $allocate, $anchors ) { if ( isset( $ids[ $node['id'] ] ) ) { Nova_Bridge_Suite_Recipe_Engine::fail( 'A prototype contains duplicate node identities.' ); } $ids[ $node['id'] ] = $allocate( 'node/' . $this->pointer( $path ) . '/' . $node['id'] ); if ( $anchors && ! empty( $node['settings']['_element_id'] ) ) { $old = $node['settings']['_element_id']; if ( isset( $anchor_map[ $old ] ) ) { Nova_Bridge_Suite_Recipe_Engine::fail( 'A prototype has ambiguous duplicate anchor targets.' ); } $anchor_map[ $old ] = 'nova-' . $allocate( 'anchor/' . $old ); } } );
         if ( $anchors ) { $scan = static function ( $value, string $key = '' ) use ( &$scan, &$anchor_map, $allocate ) { if ( is_array( $value ) ) { foreach ( $value as $name => $child ) { $scan( $child, (string) $name ); } } elseif ( is_string( $value ) && in_array( $key, [ 'title', 'editor', 'html', 'tab_title', 'tab_content' ], true ) ) { foreach ( self::html_anchors( $value ) as $anchor ) { if ( ! isset( $anchor_map[ $anchor ] ) ) { $anchor_map[ $anchor ] = 'nova-' . $allocate( 'inline-anchor/' . $anchor ); } } } }; $scan( $nodes ); }
-        $rewrite = function ( $value, string $key = '', bool $list_item = false ) use ( &$rewrite, $ids, $anchor_map, $allocate ) {
+        $rewrite = function ( $value, string $key = '', bool $list_item = false ) use ( &$rewrite, $ids, $anchor_map, $allocate, $preserve_shared_settings ) {
             if ( is_array( $value ) ) {
                 if ( isset( $value['elType'], $value['id'] ) && isset( $ids[ $value['id'] ] ) ) { $value['id'] = $ids[ $value['id'] ]; }
                 if ( $list_item && isset( $value['_id'] ) && is_string( $value['_id'] ) ) { $value['_id'] = $allocate( 'repeater/' . $value['_id'] . '/' . $key ); }
-                $list = Nova_Bridge_Suite_Recipe_Engine::list_array( $value ); foreach ( $value as $name => $child ) { $value[ $name ] = $rewrite( $child, (string) $name, $list ); } return $value;
+                $shared = $preserve_shared_settings && 'global' === ( $value['widgetType'] ?? '' ) && ! empty( $value['templateID'] ) && 'widget' === ( $value['elType'] ?? '' );
+                $list = Nova_Bridge_Suite_Recipe_Engine::list_array( $value );
+                foreach ( $value as $name => $child ) {
+                    // Pro restores settings of a linked widget from its library on native save.
+                    if ( $shared && 'settings' === $name ) { continue; }
+                    $value[$name] = $rewrite( $child, (string) $name, $list );
+                }
+                return $value;
             }
             if ( ! is_string( $value ) ) { return $value; }
             if ( '_element_id' === $key && isset( $anchor_map[ $value ] ) ) { return $anchor_map[ $value ]; }
@@ -275,7 +282,7 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
             if ( isset( $context['recipe']['blueprint']['document'] ) ) { $old = $this->anchors_and_links( $context['recipe']['blueprint']['document'] ); $current = $this->anchors_and_links( $blueprint['document'] ); foreach ( $current['links'] as $anchor ) { if ( isset( $old['anchors'][ $anchor ] ) && ! isset( $current['anchors'][ $anchor ] ) ) { return $this->error( 'A fixed native link still targets the removed example anchor #' . $anchor . '. Bind that navigation link to canonical content or remove the stale sample link before creating a draft.' ); } } }
             // A kept-shared component deleted since the mapping was saved is left out; the page is still written.
             $removed = []; $blueprint['document'] = Nova_Bridge_Suite_Elementor_Reusable::without_missing( $blueprint['document'], $removed );
-            $blueprint['document'] = $this->provider_flags( $this->rebase( Nova_Bridge_Suite_Elementor_Reusable::native_nodes( $blueprint['document'] ), $seed . '/document', false, $identity ) );
+            $blueprint['document'] = $this->provider_flags( $this->rebase( Nova_Bridge_Suite_Elementor_Reusable::native_nodes( $blueprint['document'] ), $seed . '/document', false, $identity, true ) );
             if ( isset( $blueprint['meta']['custom_css'] ) && is_string( $blueprint['meta']['custom_css'] ) ) { $blueprint['meta']['custom_css'] = $this->native_selectors( $blueprint['meta']['custom_css'], $identity['nodes'] ); }
             if ( isset( $blueprint['document_settings']['custom_css'] ) && is_string( $blueprint['document_settings']['custom_css'] ) ) { $blueprint['document_settings']['custom_css'] = $this->native_selectors( $blueprint['document_settings']['custom_css'], $identity['nodes'] ); }
             if ( isset( $blueprint['document_settings']['__retained__']['custom_css'] ) && is_string( $blueprint['document_settings']['__retained__']['custom_css'] ) ) { $blueprint['document_settings']['__retained__']['custom_css'] = $this->native_selectors( $blueprint['document_settings']['__retained__']['custom_css'], $identity['nodes'] ); }
@@ -632,7 +639,12 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
         if ( empty( $ref['id'] ) ) { return false; }
         try {
             $library = Nova_Bridge_Suite_Elementor_Reusable::library( $ref );
-            return 'form' === ( $library['nodes'][0]['widgetType'] ?? null ) && '' === $library['custom_css'] && empty( $library['nodes'][0]['settings']['custom_css'] );
+            $form = $library['nodes'][0];
+            if ( 'form' !== ( $form['widgetType'] ?? null ) || '' !== $library['custom_css'] || ! empty( $form['settings']['custom_css'] ) ) { return false; }
+            foreach ( [ 'form_fields', 'mailchimp_fields_map' ] as $key ) {
+                if ( Nova_Bridge_Suite_Recipe_Engine::digest( $form['settings'][$key] ?? null ) !== Nova_Bridge_Suite_Recipe_Engine::digest( $other['settings'][$key] ?? null ) ) { return false; }
+            }
+            return true;
         } catch ( InvalidArgumentException $error ) {
             return false;
         }
