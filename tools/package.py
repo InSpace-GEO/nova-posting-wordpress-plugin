@@ -24,7 +24,14 @@ def build(root, output):
             info = ZipInfo(f"{slug}/{relative.as_posix()}", (2026, 11, 2, 0, 0, 0))
             info.external_attr = 0o100644 << 16
             info.compress_type = ZIP_DEFLATED
-            writer.writestr(info, path.read_bytes())
+            data = path.read_bytes()
+            writer.writestr(info, data)
+            if relative.as_posix() == "modules/api-mapping-context/assets/layout-recipes.js":
+                digest = hashlib.sha256(data).hexdigest()[:12]
+                asset = ZipInfo(f"{slug}/{relative.with_name(f'layout-recipes.{digest}.js').as_posix()}", info.date_time)
+                asset.external_attr = info.external_attr
+                asset.compress_type = info.compress_type
+                writer.writestr(asset, data)
     with ZipFile(archive) as check:
         if check.testzip() is not None:
             raise ValueError("Damaged release archive")
