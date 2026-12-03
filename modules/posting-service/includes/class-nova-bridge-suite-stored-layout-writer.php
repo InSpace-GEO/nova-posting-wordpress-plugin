@@ -61,8 +61,8 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
         return Nova_WordPress_Environment::key( 'nova_layout_page_' . hash( 'sha256', $key ) );
     }
     /** Resolve a site-relative path without changing the authenticated snapshot. */
-    private static function target_url( $url, array $content, ?array &$network = null, ?int &$linked_draft_id = null ) {
-        return Nova_Bridge_Suite_Stored_Layout_Language::delivery_url( $url, $content['language'], $network, true, $content, $linked_draft_id, true );
+    private static function target_url( $url, array $content, ?array &$network = null, ?int &$linked_translation_id = null ) {
+        return Nova_Bridge_Suite_Stored_Layout_Language::delivery_url( $url, $content['language'], $network, true, $content, $linked_translation_id, true );
     }
     private static function decimal( $id ): bool { return is_string( $id ) && 1 === preg_match( '/^[1-9][0-9]{0,18}$/D', $id ); }
     private static function compare( string $a, string $b ): int { return strlen( $a ) <=> strlen( $b ) ?: strcmp( $a, $b ); }
@@ -96,7 +96,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
         return ! $post || 'trash' === $post->post_status;
     }
     private static function target( array $content, array $configuration, string $type, ?string &$demo_target_url = null, ?array &$network = null ): array {
-        $url = self::checked( self::target_url( $content['url'] ?? '', $content, $network, $linked_draft_id ) );
+        $url = self::checked( self::target_url( $content['url'] ?? '', $content, $network, $linked_translation_id ) );
         $resource = 'post_type:' . $type;
         unset( $content['demo_target_url'] );
         $association = self::association( $content );
@@ -109,7 +109,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
             }
         }
         if ( $association ) {
-            if ( $linked_draft_id && $linked_draft_id !== (int) $association['post_id'] ) { self::fail( 'association', 'The linked WPML draft differs from the retained page.' ); }
+            if ( $linked_translation_id && $linked_translation_id !== (int) $association['post_id'] ) { self::fail( 'association', 'The linked WPML translation differs from the retained page.' ); }
             // Another mapping or content item may take the page over. Only an unfinished operation, or an
             // older or equal version of the same content item, is refused.
             $same_item = ( $association['template_id'] ?? '' ) === $configuration['template']['id'] && ( $association['content_item_id'] ?? '' ) === $content['content_item_id'];
@@ -144,10 +144,10 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
         }
         // Inspect canonical native URLs only: never infer a page from a matching leaf slug or redirect.
         $found = Nova_Bridge_Suite_Stored_Layout_Language::resolve( $url, $resource, $content['language'] );
-        if ( $linked_draft_id ) {
+        if ( $linked_translation_id ) {
             if ( is_wp_error( $found ) && 'nova_mapped_target_not_found' !== $found->get_error_code() ) { self::checked( $found ); }
-            if ( ! is_wp_error( $found ) && (int) $found['reference_id'] !== $linked_draft_id ) { self::fail( 'target', 'A different page claims the linked translation URL.' ); }
-            $found = [ 'reference_type' => 'post', 'reference_id' => $linked_draft_id ];
+            if ( ! is_wp_error( $found ) && (int) $found['reference_id'] !== $linked_translation_id ) { self::fail( 'target', 'A different page claims the linked translation URL.' ); }
+            $found = [ 'reference_type' => 'post', 'reference_id' => $linked_translation_id ];
         }
         if ( is_wp_error( $found ) ) {
             if ( $found->get_error_code() !== 'nova_mapped_target_not_found' ) { self::checked( $found ); }

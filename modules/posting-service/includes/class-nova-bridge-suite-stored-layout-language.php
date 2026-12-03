@@ -188,9 +188,18 @@ final class Nova_Bridge_Suite_Stored_Layout_Language {
         $linked = (int) apply_filters( 'wpml_object_id', $id, $type, false, $destination['code'] );
         if ( $linked ) {
             if ( get_post_type( $linked ) !== $type || (int) apply_filters( 'wpml_object_id', $linked, $type, false, $source['code'] ) !== $id ) { return self::error( 'WPML could not confirm the linked translation.' ); }
-            if ( 'publish' === get_post_status( $linked ) ) { return self::error( 'Use the explicit translation URL to update an already published translation.' ); }
+            $url = self::wpml_post_url( $linked, $destination );
+            if ( is_wp_error( $url ) ) { return $url; }
+            if ( 'publish' === get_post_status( $linked ) ) {
+                $resource = 'post_type:' . $type;
+                $url = Nova_Bridge_Suite_Mapped_Content_Target::native_url( $resource, 'post', $linked );
+                if ( is_wp_error( $url ) ) { return $url; }
+                $found = self::resolve( $url, $resource, $destination['code'] );
+                if ( is_wp_error( $found ) ) { return $found; }
+                if ( (int) $found['reference_id'] !== $linked ) { return self::error( 'A different page claims the linked translation URL.' ); }
+            }
             $linked_id = $linked;
-            return self::wpml_post_url( $linked, $destination );
+            return $url;
         }
         $candidate = rtrim( $destination['home'], '/' ) . '/' . substr( $actual['identity'], strlen( $base ) ) . '/';
         $found = self::resolve( $candidate, 'post_type:' . $type, $destination['code'] );
@@ -499,7 +508,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Language {
         if ( $original === $code ) {
             // WPML can mark a lone first delivery as a translation of an original that has not arrived yet.
             // Attach that translation to the incoming original's group. Passing its own language to WPML is a no-op.
-            if ( ! empty( $current['source_language_code'] ) ) { return self::error( 'WPML did not identify the incoming post as the translation group’s original.' ); }
+            if ( ! empty( $current['source_language_code'] ) ) { return self::error( 'WPML did not identify the incoming post as the translation groupâ€™s original.' ); }
             $link = [ 'element_id' => $sibling_id, 'element_type' => 'post_' . $type, 'trid' => (int) $current['trid'], 'language_code' => $source_code, 'source_language_code' => $code ];
         }
         if ( ! $save ) { return true; }

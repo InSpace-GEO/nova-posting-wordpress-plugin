@@ -99,7 +99,7 @@ wpml_check( good( Language::creation( 'post_type:post', $explicit, 'de-DE' ) )['
 $relative = Language::delivery_url( '/article/', 'de-DE' );
 wpml_check( is_wp_error( $relative ) && 'nova_mapped_foreign_target_url' === $relative->get_error_code(), 'A relative delivery using the HTTPS fallback cannot claim a registered sibling domain.' );
 unset( $network_sites['de.site.test'] );
-wpml_check( good( Language::delivery_url( '/article/', 'de-DE', $network_route ) ) === $url && $network_route === [ 'blog_id' => 1, 'home' => 'https://en.site.test/' ], 'A WPML language domain outside the network registry uses the current site’s verified HTTPS route.' );
+wpml_check( good( Language::delivery_url( '/article/', 'de-DE', $network_route ) ) === $url && $network_route === [ 'blog_id' => 1, 'home' => 'https://en.site.test/' ], 'A WPML language domain outside the network registry uses the current siteâ€™s verified HTTPS route.' );
 unset( $network_sites, $stored_home );
 $installation = 'https://de.site.test';
 wpml_check( good( Language::creation( 'post_type:post', $url, 'de-DE' ) )['target_url'] === $target['target_url'], 'German and English request homes select the same post' );
@@ -174,6 +174,9 @@ $retained_options['nova_layout_page_' . hash( 'sha256', 'fixture:123:en-us' )] =
     'post_id' => 71, 'site_id' => 'fixture', 'url_id' => '123', 'content_item_id' => '1', 'state' => 'committed', 'language' => 'en-US',
     'target' => [ 'target_url' => $source_url, 'native_language' => [ 'provider' => 'wpml', 'code' => 'en' ] ],
 ];
-$blocked = Language::delivery_url( $shared_path, 'de-DE', $network, true, $identity, $linked, true );
-wpml_check( is_wp_error( $blocked ) && str_contains( $blocked->get_error_message(), 'already published' ), 'A shared original cannot authorize updating a live translation.' );
+$translated = good( Language::delivery_url( $shared_path, 'de-DE', $network, true, $identity, $linked, true ) );
+wpml_check( $linked === 72 && $translated === $homes['de'] . 'translated-slug/', 'Adopt the published WPML sibling at its own native permalink.' );
+$posts[73] = clone $posts[72];
+$details[73] = [ 'trid' => 730, 'language_code' => 'de' ];
+wpml_check( is_wp_error( Language::delivery_url( $shared_path, 'de-DE', $network, true, $identity, $linked, true ) ) && $linked === null, 'An ambiguous translation permalink prevents adoption.' );
 echo "Stored-layout WPML checks: $checks passed.\n";
