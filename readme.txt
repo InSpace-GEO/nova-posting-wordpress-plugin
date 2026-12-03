@@ -1,5 +1,5 @@
 === NOVA WordPress Plugin ===
-Stable tag: 1.13.7
+Stable tag: 1.13.8
 Requires at least: 6.9
 Requires PHP: 8.0
 License: Proprietary
@@ -10,6 +10,10 @@ Map existing layouts and publish NOVA deliveries to WordPress. Includes optional
 Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge Suite before activating the new plugin. Open Settings > NOVA Settings to configure layouts, the connection and optional modules.
 
 == Changelog ==
+
+= 1.13.8 =
+* Use linked WPML translations for shared Elementor widgets. When a translation is missing, keep the original widget or choose a replacement for that language.
+* Update existing translated pages for shared-URL deliveries and preserve localized Elementor content.
 
 = 1.13.7 =
 * Select native Gutenberg headings in the reference preview. In fixed layouts, choose an enclosing Group, Columns row, or Column to remove from new pages.
