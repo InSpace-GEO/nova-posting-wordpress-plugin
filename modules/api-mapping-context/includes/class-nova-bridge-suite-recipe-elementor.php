@@ -594,7 +594,7 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
     }
 
     /** Normalize only editor row IDs, within the same ordered list of explicitly identified fields. */
-    private static function form_row_ids( array &$planned, array $saved, array &$changed, bool $rules = false, ?array &$detail = null ): void {
+    private static function form_row_ids( array &$planned, array $saved, array &$changed, ?string $identity, ?array &$detail = null ): void {
         if ( ! Nova_Bridge_Suite_Recipe_Engine::list_array( $planned ) || array_keys( $planned ) !== array_keys( $saved ) ) { if ( null !== $detail ) { $detail['form_row_check'][] = [ 'reason' => 'row order or count' ]; } return; }
         $seen_fields = []; $seen_old = []; $seen_new = [];
         foreach ( $planned as $i => $row ) {
@@ -602,9 +602,9 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
             $old = $row['_id'] ?? null; $new = $other['_id'] ?? null;
             if ( ! is_string( $old ) || ! is_string( $new ) || ! preg_match( '/^[a-f0-9]{7}$/D', $old ) || ! preg_match( '/^[a-f0-9]{7}$/D', $new ) || isset( $seen_old[$old] ) || isset( $seen_new[$new] ) ) { if ( null !== $detail ) { $detail['form_row_check'][] = [ 'reason' => 'invalid or duplicate editor ID', 'row' => $i ]; } return; }
             $seen_old[$old] = $i; $seen_new[$new] = $i;
-            if ( ! $rules ) {
-                $field = $row['custom_id'] ?? null;
-                if ( ! is_string( $field ) || '' === $field || $field !== ( $other['custom_id'] ?? null ) || isset( $seen_fields[$field] ) ) { if ( null !== $detail ) { $detail['form_row_check'][] = [ 'reason' => 'missing, changed or duplicate field name', 'row' => $i ]; } return; }
+            if ( null !== $identity ) {
+                $field = $row[$identity] ?? null;
+                if ( ! is_string( $field ) || '' === $field || $field !== ( $other[$identity] ?? null ) || isset( $seen_fields[$field] ) ) { if ( null !== $detail ) { $detail['form_row_check'][] = [ 'reason' => 'missing, changed or duplicate field name', 'row' => $i ]; } return; }
                 $seen_fields[$field] = true;
             }
         }
@@ -616,19 +616,37 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
                 $changed[$row['_id']] = true; $changed[$saved[$i]['_id']] = true;
                 $row['_id'] = $saved[$i]['_id'];
             }
-            if ( ! $rules && is_array( $row['cfef_repeater_data'] ?? null ) && is_array( $saved[$i]['cfef_repeater_data'] ?? null ) ) {
-                self::form_row_ids( $row['cfef_repeater_data'], $saved[$i]['cfef_repeater_data'], $changed, true, $detail );
+            if ( 'custom_id' === $identity && is_array( $row['cfef_repeater_data'] ?? null ) && is_array( $saved[$i]['cfef_repeater_data'] ?? null ) ) {
+                self::form_row_ids( $row['cfef_repeater_data'], $saved[$i]['cfef_repeater_data'], $changed, null, $detail );
             }
         }
         unset( $row );
+    }
+
+    private static function same_form_widget( array $node, array $other ): bool {
+        $type = $node['widgetType'] ?? '';
+        if ( $type !== ( $other['widgetType'] ?? null ) ) { return false; }
+        if ( 'form' === $type ) { return true; }
+        if ( 'global' !== $type || ( $node['templateID'] ?? null ) !== ( $other['templateID'] ?? null ) ) { return false; }
+        $ref = Nova_Bridge_Suite_Elementor_Reusable::reference( $node );
+        if ( empty( $ref['id'] ) ) { return false; }
+        try {
+            $library = Nova_Bridge_Suite_Elementor_Reusable::library( $ref );
+            return 'form' === ( $library['nodes'][0]['widgetType'] ?? null ) && '' === $library['custom_css'] && empty( $library['nodes'][0]['settings']['custom_css'] );
+        } catch ( InvalidArgumentException $error ) {
+            return false;
+        }
     }
 
     private static function normalize_save( array &$nodes, array $saved, array &$changed, ?array &$detail = null ): void {
         foreach ( $nodes as $i => &$node ) {
             $other = $saved[$i] ?? null;
             if ( ! is_array( $node ) || ! is_array( $other ) || ( $node['id'] ?? null ) !== ( $other['id'] ?? null ) ) { continue; }
-            if ( 'form' === ( $node['widgetType'] ?? '' ) && 'form' === ( $other['widgetType'] ?? '' ) && is_array( $node['settings']['form_fields'] ?? null ) && is_array( $other['settings']['form_fields'] ?? null ) ) {
-                self::form_row_ids( $node['settings']['form_fields'], $other['settings']['form_fields'], $changed, false, $detail );
+            if ( is_array( $node['settings']['form_fields'] ?? null ) && is_array( $other['settings']['form_fields'] ?? null ) && self::same_form_widget( $node, $other ) ) {
+                self::form_row_ids( $node['settings']['form_fields'], $other['settings']['form_fields'], $changed, 'custom_id', $detail );
+                if ( is_array( $node['settings']['mailchimp_fields_map'] ?? null ) && is_array( $other['settings']['mailchimp_fields_map'] ?? null ) ) {
+                    self::form_row_ids( $node['settings']['mailchimp_fields_map'], $other['settings']['mailchimp_fields_map'], $changed, 'remote_id', $detail );
+                }
             }
             $image = $node['settings']['background_image'] ?? null;
             $other_image = $other['settings']['background_image'] ?? null;
