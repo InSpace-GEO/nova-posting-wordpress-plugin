@@ -227,6 +227,9 @@ final class Nova_Bridge_Suite_Layout_Recipes {
         return $content;
     }
     private static function decorate_design( string $builder, string $mode, array $design ): array {
+        if ( 'elementor' === $builder && 'static' === $mode && defined( 'ICL_SITEPRESS_VERSION' ) ) {
+            $design['global_widget_choices'] = Nova_Bridge_Suite_Elementor_Reusable::fallback_choices( $design['reusable_blocks'] ?? [] );
+        }
         foreach ( $design['suggested_bindings'] ?? [] as $hint ) { foreach ( $design['fields'] as &$field ) { if ( $field['target'] === $hint['target'] ) { $field = array_merge( $field, array_intersect_key( $hint, array_flip( [ 'label', 'instructions', 'required' ] ) ) ); } } unset( $field ); }
         foreach ( $design['fields'] as &$field ) { $value = Nova_Bridge_Suite_Recipe_Engine::get( $design['blueprint'], $field['target'], $found ); if ( array_key_exists( 'value', $field ) && is_scalar( $field['value'] ) ) { $value = $field['value']; $found = true; } $field['example'] = $found && is_scalar( $value ) ? mb_substr( wp_strip_all_tags( (string) $value ), 0, 160 ) : ''; } unset( $field );
         $design['builder'] = $builder; $design['seal'] = self::seal( $builder, $design['blueprint'] ); $design['sources'] = self::sources(); $design['recipe_preset'] = self::preset( $builder, 'article' === $mode ? 'static' : $mode, $design );
@@ -495,7 +498,15 @@ final class Nova_Bridge_Suite_Layout_Recipes {
     public static function preview( $request ) {
         $body = self::body( $request ); if ( is_wp_error( $body ) ) { return $body; } $recipe = self::reviewed( $body ); if ( is_wp_error( $recipe ) ) { return $recipe; }
         $content = $body['input']['content'] ?? null; if ( ! is_array( $content ) ) { return self::error( 'sample', 'Provide example content for these fields and regions.' ); }
-        $result = self::compile( $recipe, $content, 'preview:' . Nova_Bridge_Suite_Recipe_Engine::digest( $recipe ) ); if ( is_wp_error( $result ) ) { return $result; }
+        $preview_recipe = $recipe;
+        if ( ! empty( $recipe['widget_fallbacks'] ) && ! empty( $body['widget_locale'] ) ) {
+            if ( ! is_string( $body['widget_locale'] ) ) { return self::error( 'widget_locale', 'Choose a configured widget language.' ); }
+            try {
+                $languages = Nova_Bridge_Suite_Layout_Locales::term_locale_settings( 'page' );
+                $preview_recipe['blueprint'] = Nova_Bridge_Suite_Elementor_Reusable::localized_widgets( $recipe['blueprint'], $recipe['widget_fallbacks'], $languages['catalog'], $body['widget_locale'] );
+            } catch ( InvalidArgumentException $error ) { return self::error( 'widget_locale', $error->getMessage() ); }
+        }
+        $result = self::compile( $preview_recipe, $content, 'preview:' . Nova_Bridge_Suite_Recipe_Engine::digest( $recipe ) ); if ( is_wp_error( $result ) ) { return $result; }
         $view = in_array( $body['view'] ?? '', [ 'desktop', 'mobile' ], true ) ? $body['view'] : 'desktop';
         $html = '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src https:; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"><style>body{font:16px/1.6 system-ui;color:#181829;margin:24px}h1,h2,h3,h4{line-height:1.25}section,details{padding:16px;border:1px solid #eee;border-radius:12px;margin:12px 0}img{max-width:100%;height:auto}.elementor-hidden-' . ( 'mobile' === $view ? 'mobile' : 'desktop' ) . '{display:none}dl{padding:12px;border:1px solid #eee}dt{font-weight:600}dd{margin:4px 0 16px}</style></head><body>' . wp_kses_post( $result['preview_html'] ) . '</body></html>';
         if ( isset( $recipe['article'] ) ) {

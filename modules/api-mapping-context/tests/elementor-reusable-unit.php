@@ -36,6 +36,16 @@ check( Reusable::linked_blueprint( $copy ) === $native, 'Provenance restores exa
 good( $adapter->validate_binding( $copy, binding( '/document/0/settings/text', '/title', 'text' ) ), 'Copied fields are writable' );
 $both = good( $adapter->expand_block( $copy, '/document/1' ), 'Copy repeated occurrence' )['blueprint'];
 check( $both['document'][0]['id'] !== $both['document'][1]['id'], 'Repeated global copies have separate native identities' );
+$catalog = [ [ 'code' => 'fr', 'locale' => 'fr_FR' ], [ 'code' => 'nl', 'locale' => 'nl_NL' ] ];
+$fallbacks = [ '/document/0' => [ 'source' => 701, 'languages' => [ 'fr' => 706 ] ] ];
+library_fixture( 706, 'widget', [ widget( 'button2', 'button', [ 'text' => 'Contactez-nous' ] ) ] );
+check( Reusable::localized_widgets( $native, $fallbacks, $catalog, '', true ) === $native, 'Checking a fallback leaves the reference layout intact' );
+check( Reusable::localized_widgets( $native, $fallbacks, $catalog, 'nl-BE' ) === $native, 'Other languages keep both original widget references' );
+$fallbacks['/document/0']['languages']['fr'] = 706;
+library_fixture( 706, 'container', [ container( 'wrongkind', [] ) ] );
+reusable_rejected( fn() => Reusable::localized_widgets( $native, $fallbacks, $catalog, '', true ), 'unsupported library type' );
+$fallbacks['/document/0']['source'] = 705;
+reusable_rejected( fn() => Reusable::localized_widgets( $native, $fallbacks, $catalog, '', true ), 'global widget changed' );
 unset( $posts[701], $metadata[701] );
 Reusable::validation_blueprint( $both );
 $compiled = good( Nova_Bridge_Suite_Recipe_Engine::compile( recipe( $both, [ binding( '/document/0/settings/text', '/first', 'text' ), binding( '/document/1/settings/text', '/second', 'text' ) ], [], 'static' ), [ 'first' => 'First CTA', 'second' => 'Second CTA' ], 'independent-test' ), 'Compile after source deletion' );

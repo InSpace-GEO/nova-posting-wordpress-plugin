@@ -190,6 +190,17 @@ final class Nova_Bridge_Suite_Layout_Locales {
 
     public static function with_manual( array $snapshot, array $recipe ): array {
         self::validate_manual( $recipe );
+        if ( isset( $recipe['widget_fallbacks'] ) ) {
+            if ( 'wpml' !== $snapshot['provider'] || 'static' !== $recipe['mode'] || 'elementor' !== $recipe['builder'] || ! is_array( $recipe['widget_fallbacks'] ) ) { throw new InvalidArgumentException( 'Localized global widgets require a fixed Elementor layout with WPML.' ); }
+            foreach ( $snapshot['catalog'] as $language ) {
+                if ( self::normalize( $language['locale'] ) !== self::normalize( $snapshot['source_locale'] ) ) { continue; }
+                foreach ( $recipe['widget_fallbacks'] as $selection ) {
+                    if ( isset( $selection['languages'][$language['code']] ) ) { throw new InvalidArgumentException( 'Select a fallback for a translation of the reference language.' ); }
+                }
+            }
+            Nova_Bridge_Suite_Elementor_Reusable::localized_widgets( $recipe['blueprint'], $recipe['widget_fallbacks'], $snapshot['catalog'], '', true );
+            $snapshot['widget_fallbacks'] = $recipe['widget_fallbacks'];
+        }
         $fields = self::fields( $recipe['builder'], $recipe['blueprint'] ); $selected = [];
         foreach ( $recipe['locale_values'] ?? [] as $locale => $values ) {
             $matches = array_values( array_filter( $snapshot['catalog'] ?? [], static fn( $row ) => in_array( self::normalize( $locale ), [ self::normalize( $row['locale'] ), self::normalize( $row['code'] ) ], true ) ) );
@@ -230,6 +241,9 @@ final class Nova_Bridge_Suite_Layout_Locales {
     }
 
     public static function apply( array $snapshot, string $locale, array $blueprint, $adapter ): array {
+        if ( ! empty( $snapshot['widget_fallbacks'] ) ) {
+            $blueprint = Nova_Bridge_Suite_Elementor_Reusable::localized_widgets( $blueprint, $snapshot['widget_fallbacks'], $snapshot['catalog'], $locale );
+        }
         if ( ! empty( $snapshot['shared_templates'] ) ) { $blueprint = Nova_Bridge_Suite_Beaver_Shared::apply( $snapshot['shared_templates'], $locale, $blueprint ); }
         foreach ( $snapshot['variants'] as $variant ) {
             if ( ! in_array( self::normalize( $locale ), [ self::normalize( $variant['locale'] ), self::normalize( $variant['code'] ) ], true ) ) { continue; }
