@@ -95,7 +95,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
         $post = get_post( $id );
         return ! $post || 'trash' === $post->post_status;
     }
-    private static function target( array $content, array $configuration, string $type, ?string &$demo_target_url = null, ?array &$network = null ): array {
+    private static function target( array $content, array $configuration, string $type, ?string &$demo_target_url = null, ?array &$network = null, ?int &$linked_translation_id = null ): array {
         $url = self::checked( self::target_url( $content['url'] ?? '', $content, $network, $linked_translation_id ) );
         $resource = 'post_type:' . $type;
         unset( $content['demo_target_url'] );
@@ -229,10 +229,14 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
                 }
                 $values = []; foreach ( $configuration['template']['mapping']['fields'] as $binding ) { if ( array_key_exists( $binding['source_field'], $sources ) && null !== $sources[$binding['source_field']] ) { $values[$binding['field_id']] = $sources[$binding['source_field']]; } }
             }
-            $compiled = self::checked( Nova_Bridge_Suite_Stored_Layout::compile( Nova_Bridge_Suite_Writing_Adapter::adaptation_draft( $local ), $values, $content['site_id'] . ':' . $content['url_id'], $content['language'] ) );
-            $builder = $compiled['builder'] ?? '';
-            $type = $compiled['post_type']; $resolved = self::target( $content, $configuration, $type, $demo_target_url, $network );
+            $type = $local['stored_layout']['post_type'];
+            $resolved = self::target( $content, $configuration, $type, $demo_target_url, $network, $linked_translation_id );
             $target_id = $resolved['post_id']; $association = $resolved['association']; $target = $resolved['target'];
+            // Shared-URL WPML translations can route a delivery locale to a differently named native slot.
+            $layout_locale = $linked_translation_id && 'elementor' === $local['stored_layout']['builder']
+                ? $target['native_language']['code'] : $content['language'];
+            $compiled = self::checked( Nova_Bridge_Suite_Stored_Layout::compile( Nova_Bridge_Suite_Writing_Adapter::adaptation_draft( $local ), $values, $content['site_id'] . ':' . $content['url_id'], $layout_locale ) );
+            $builder = $compiled['builder'] ?? '';
             if ( isset( $context['target_post_id'] ) && $context['target_post_id'] !== $target_id ) { self::fail( 'target_changed', 'The delivery URL acquired a different native target after its policy was selected.' ); }
             $publication = Nova_Bridge_Suite_Publication_Policy::publication( $content, $local['routing']['publication'] ?? 'preserve', $target_id ? (string) get_post_status( $target_id ) : '' ); $status = 'preserve' === $publication ? ( $target_id ? get_post_status( $target_id ) : 'draft' ) : $publication;
             if ( ! in_array( $status, [ 'publish', 'draft' ], true ) ) { self::fail( 'publication', 'Stored-layout creation and replacement support draft or published pages.' ); }
