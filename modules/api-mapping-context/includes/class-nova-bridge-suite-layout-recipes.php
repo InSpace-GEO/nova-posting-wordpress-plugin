@@ -657,6 +657,10 @@ final class Nova_Bridge_Suite_Layout_Recipes {
         if ( ! is_wp_error( $resource ) ) {
             $snapshot = $record['locale_preservation'] ?? Nova_Bridge_Suite_Layout_Locales::capture( $resource, $record['builder'], $record['recipe']['blueprint'], (int) ( $record['source_reference']['reference_id'] ?? 0 ) );
             $record['design']['locale_preservation'] = Nova_Bridge_Suite_Layout_Locales::summary( $snapshot, isset( $record['locale_preservation'] ) );
+            if ( 'elementor' === $record['builder'] && 'static' === $record['mode'] && ! empty( $design['reusable_blocks'] ) ) {
+                $active = Nova_Bridge_Suite_Layout_Locales::term_locale_settings( $resource['post_type'] ?? 'page' );
+                if ( 'wpml' === $active['provider'] ) { $record['design']['locale_preservation'] = $active + $record['design']['locale_preservation']; }
+            }
         }
         return $record;
     }

@@ -144,7 +144,7 @@ final class Nova_Bridge_Suite_Elementor_Reusable {
                     $label = self::name( $ref ); $reason = ! empty( $node['draft'] ) ? 'This example has local draft changes. Keep shared uses the published library content; create an independent copy to retain these draft values.' : ''; $valid = true;
                     try { $library = self::library( $ref ); $label .= ' · ' . $library['label']; self::validation_blueprint( [ 'document' => [ $node ] ] ); }
                     catch ( InvalidArgumentException $e ) { $reason = $e->getMessage(); $valid = false; }
-                    $items[] = [ 'target' => $target, 'label' => $label, 'kind' => $ref['kind'], 'source_id' => $ref['id'], 'mode' => 'linked', 'expandable' => $valid, 'reason' => $reason ];
+                    $items[] = [ 'target' => $target, 'label' => $label, 'kind' => $ref['kind'], 'source_id' => $ref['id'], 'widget_type' => $valid ? ( $library['nodes'][0]['widgetType'] ?? '' ) : '', 'mode' => 'linked', 'expandable' => $valid, 'reason' => $reason ];
                 }
                 if ( ! $ref ) { $walk( $node['elements'] ?? [], $target . '/elements' ); }
             }

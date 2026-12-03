@@ -680,20 +680,31 @@
 				row.append( node( 'h4', block.label || 'UX Block ' + ( block.reference || '' ) ), node( 'strong', linked ? ( state.builder === 'elementor' ? 'Keep shared — fields are protected' : 'Keep linked' ) : ( state.builder === 'elementor' ? 'Independent copy for mapping' : 'Captured for mapping' ) ) );
 				row.append( help( state.builder === 'elementor' ? ( linked ? 'This global widget or saved template is shared across pages. NOVA keeps it unchanged. To map its fields, create an independent copy; this will not edit the shared original or its other instances.' : 'Each delivered page gets its own native copy. Shared edits no longer affect this copy, and NOVA never edits the original library component.' ) : linked ? 'This unchanged block uses the reusable source at render time. Keep that UX Block available; edits to it will also appear on these pages.' : 'This copy is stored in the template. Its mapped fields no longer depend on the original UX Block. Any nested blocks marked Keep linked remain shared.' ) );
 				var locales = state.design.locale_preservation || {}, choices = state.design.global_widget_choices || [];
-                var original = choices.find( function ( item ) { return item.id === block.source_id; } );
-                if ( linked && block.kind === 'global' && original && locales.provider === 'wpml' ) {
+                if ( state.recipe.mode === 'static' && linked && block.kind === 'global' && locales.provider === 'wpml' ) {
+                    var widget = contentValue( state.recipe.blueprint, block.target ) || {};
+                    var sourceId = Number( block.source_id || widget.templateID );
+                    var sourceChoice = choices.find( function ( item ) { return Number( item.id ) === sourceId; } );
+                    var widgetType = block.widget_type || ( sourceChoice && sourceChoice.type );
                     ( locales.catalog || [] ).filter( function ( lang ) { return lang.locale !== locales.source_locale; } ).forEach( function ( lang ) {
                         var configured = ( state.recipe.widget_fallbacks || {} )[block.target];
-                        var options = [ { value: '', label: 'Use original widget' } ].concat( choices.filter( function ( item ) { return item.type === original.type && item.id !== original.id; } ).map( function ( item ) { return { value: String( item.id ), label: item.label + ' (#' + item.id + ')' }; } ) );
-                        row.append( field( 'Fallback widget for ' + lang.locale, select( options, String( configured && configured.languages[lang.code] || '' ), function ( value ) {
+                        var current = configured && configured.languages[lang.code] || '';
+                        var options = [ { value: '', label: 'Use original widget' } ].concat( choices.filter( function ( item ) { return item.type === widgetType && Number( item.id ) !== sourceId; } ).map( function ( item ) { return { value: String( item.id ), label: item.label + ' (#' + item.id + ')' }; } ) );
+                        if ( current && ! options.some( function ( item ) { return item.value === String( current ); } ) ) { options.push( { value: String( current ), label: 'Widget #' + current } ); }
+                        function setWidget( value ) {
                             controller.edit( function () {
-                                var fallbacks = state.recipe.widget_fallbacks || {}, selection = fallbacks[block.target] || { source: original.id, languages: {} };
+                                var fallbacks = state.recipe.widget_fallbacks || {}, selection = fallbacks[block.target] || { source: sourceId, languages: {} };
                                 if ( value ) { selection.languages[lang.code] = Number( value ); fallbacks[block.target] = selection; }
                                 else { delete selection.languages[lang.code]; if ( ! Object.keys( selection.languages ).length ) { delete fallbacks[block.target]; } }
                                 if ( Object.keys( fallbacks ).length ) { state.recipe.widget_fallbacks = fallbacks; } else { delete state.recipe.widget_fallbacks; }
                                 state.widgetLocale = lang.code;
                             } );
-                        } ), 'A linked WPML translation takes priority over the selected fallback.' ) );
+                        }
+                        row.append( field( 'Fallback widget for ' + lang.locale, select( options, String( current ), setWidget ), 'A linked WPML translation takes priority over the selected fallback.' ) );
+                        var manual = node( 'details' ), idInput = node( 'input' );
+                        idInput.type = 'number'; idInput.min = '1'; idInput.step = '1'; idInput.required = true;
+                        manual.append( node( 'summary', 'Choose by template ID' ), field( 'Global widget ID', idInput ), button( 'Use this widget', function () {
+                            if ( idInput.reportValidity() && Number.isSafeInteger( Number( idInput.value ) ) ) { setWidget( idInput.value ); }
+                        }, false ) ); row.append( manual );
                     } );
                 }
                 if ( block.reason ) { row.append( help( block.reason ) ); }
