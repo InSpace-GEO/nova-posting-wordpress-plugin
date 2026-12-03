@@ -670,25 +670,33 @@
 		function reviewDraftPanel( result ) { var panel = node( 'section', undefined, 'nlr-feedback nlr-draft-result' ), id = Number( result.id || result.post_id ); panel.append( node( 'h3', 'Native review draft #' + id ), help( 'Open the completed draft to review its saved native layout. Keep editing your template below.' ) ); var links = node( 'div', undefined, 'nlr-draft-links' ); [ [ 'edit_url', 'Open WordPress draft' ], [ result.view_url ? 'view_url' : 'preview_url', 'Preview draft' ] ].forEach( function ( entry ) { if ( result[ entry[0] ] ) { var link = node( 'a', entry[1], 'button' ); link.href = result[ entry[0] ]; link.target = '_blank'; link.rel = 'noopener'; links.append( link ); } } ); panel.append( links ); return panel; }
 		function reusableBlocksEditor() {
 			var state = controller.state, blocks = state.design.reusable_blocks || [], wrap = node( 'section', undefined, 'nlr-panel nlr-reusable-blocks' );
-			wrap.append( node( 'h3', state.builder === 'elementor' ? 'Shared Elementor components' : 'Reusable UX Blocks' ), help( 'Keep shared content linked when NOVA should not change it. Capture an individual block to store its current layout here and choose fields to map.' ) );
-			if ( state.recipe.widget_fallbacks && state.design.locale_preservation ) {
-                var previewLanguages = ( state.design.locale_preservation.catalog || [] ).map( function ( lang ) { return { value: lang.code, label: lang.locale }; } );
-                wrap.append( field( 'Widget preview language', select( [ { value: '', label: 'Reference language' } ].concat( previewLanguages ), state.widgetLocale || '', function ( value ) { state.widgetLocale = value; } ) ) );
-            }
+			wrap.append( node( 'h3', state.builder === 'elementor' ? 'Shared Elementor components' : 'Reusable UX Blocks' ) );
+            if ( state.builder !== 'elementor' ) { wrap.append( help( 'Keep shared content linked when NOVA should not change it. Capture an individual block to store its current layout here and choose fields to map.' ) ); }
             blocks.forEach( function ( block ) {
 				var row = node( 'section', undefined, 'nlr-reusable-block' ), linked = block.mode === 'linked';
-				row.append( node( 'h4', block.label || 'UX Block ' + ( block.reference || '' ) ), node( 'strong', linked ? ( state.builder === 'elementor' ? 'Keep shared — fields are protected' : 'Keep linked' ) : ( state.builder === 'elementor' ? 'Independent copy for mapping' : 'Captured for mapping' ) ) );
-				row.append( help( state.builder === 'elementor' ? ( linked ? 'This global widget or saved template is shared across pages. NOVA keeps it unchanged. To map its fields, create an independent copy; this will not edit the shared original or its other instances.' : 'Each delivered page gets its own native copy. Shared edits no longer affect this copy, and NOVA never edits the original library component.' ) : linked ? 'This unchanged block uses the reusable source at render time. Keep that UX Block available; edits to it will also appear on these pages.' : 'This copy is stored in the template. Its mapped fields no longer depend on the original UX Block. Any nested blocks marked Keep linked remain shared.' ) );
-				var locales = state.design.locale_preservation || {}, choices = state.design.global_widget_choices || [];
+				if ( state.builder !== 'elementor' ) {
+                    row.append( node( 'h4', block.label || 'UX Block ' + ( block.reference || '' ) ), node( 'strong', linked ? 'Keep linked' : 'Captured for mapping' ) );
+                    row.append( help( linked ? 'This unchanged block uses the reusable source at render time. Keep that UX Block available; edits to it will also appear on these pages.' : 'This copy is stored in the template. Its mapped fields no longer depend on the original UX Block. Any nested blocks marked Keep linked remain shared.' ) );
+                } else {
+                    row.append( node( 'h4', block.label || 'Shared component' ) );
+                    if ( ! linked ) { row.append( help( 'This page uses an independent copy.' ) ); }
+                }
+                var locales = state.design.locale_preservation || {}, choices = state.design.global_widget_choices || [];
                 if ( state.recipe.mode === 'static' && linked && block.kind === 'global' && locales.provider === 'wpml' ) {
                     var widget = contentValue( state.recipe.blueprint, block.target ) || {};
                     var sourceId = Number( block.source_id || widget.templateID );
                     var sourceChoice = choices.find( function ( item ) { return Number( item.id ) === sourceId; } );
                     var widgetType = block.widget_type || ( sourceChoice && sourceChoice.type );
-                    ( locales.catalog || [] ).filter( function ( lang ) { return lang.locale !== locales.source_locale; } ).forEach( function ( lang ) {
+                    ( locales.catalog || [] ).filter( function ( lang ) { return lang.locale !== locales.source_locale && !( block.linked_languages || [] ).includes( lang.code ); } ).forEach( function ( lang ) {
+                        var languageName = lang.locale;
+                        try {
+                            var tag = lang.locale.replace( /_/g, '-' ), base = tag.split( '-' )[0];
+                            var regional = locales.catalog.some( function ( other ) { return other.code !== lang.code && other.locale.split( /[-_]/ )[0] === base; } );
+                            languageName = new Intl.DisplayNames( [ doc.documentElement.lang || 'en' ], { type: 'language' } ).of( regional ? tag : base );
+                        } catch ( error ) { /* Keep the native locale label where display names are unavailable. */ }
                         var configured = ( state.recipe.widget_fallbacks || {} )[block.target];
                         var current = configured && configured.languages[lang.code] || '';
-                        var options = [ { value: '', label: 'Use original widget' } ].concat( choices.filter( function ( item ) { return item.type === widgetType && Number( item.id ) !== sourceId; } ).map( function ( item ) { return { value: String( item.id ), label: item.label + ' (#' + item.id + ')' }; } ) );
+                        var options = [ { value: '', label: 'Use the original widget' } ].concat( choices.filter( function ( item ) { return item.type === widgetType && Number( item.id ) !== sourceId; } ).map( function ( item ) { return { value: String( item.id ), label: item.label + ' (#' + item.id + ')' }; } ) );
                         if ( current && ! options.some( function ( item ) { return item.value === String( current ); } ) ) { options.push( { value: String( current ), label: 'Widget #' + current } ); }
                         function setWidget( value ) {
                             controller.edit( function () {
@@ -699,16 +707,25 @@
                                 state.widgetLocale = lang.code;
                             } );
                         }
-                        row.append( field( 'Fallback widget for ' + lang.locale, select( options, String( current ), setWidget ), 'A linked WPML translation takes priority over the selected fallback.' ) );
-                        var manual = node( 'details' ), idInput = node( 'input' );
+                        var selector = select( options.concat( [ { value: 'manual', label: 'Enter a template ID…' } ] ), String( current ), function ( value ) {
+                            manual.hidden = value !== 'manual';
+                            if ( manual.hidden ) { setWidget( value ); } else { idInput.focus(); }
+                        } );
+                        row.append( field( languageName + ' pages', selector, 'Choose what to show when there is no linked translation.' ) );
+                        var manual = node( 'div' ), idInput = node( 'input' );
                         idInput.type = 'number'; idInput.min = '1'; idInput.step = '1'; idInput.required = true;
-                        manual.append( node( 'summary', 'Choose by template ID' ), field( 'Global widget ID', idInput ), button( 'Use this widget', function () {
+                        manual.hidden = true; manual.append( field( 'Global widget ID', idInput ), button( 'Use this widget', function () {
                             if ( idInput.reportValidity() && Number.isSafeInteger( Number( idInput.value ) ) ) { setWidget( idInput.value ); }
                         }, false ) ); row.append( manual );
                     } );
                 }
                 if ( block.reason ) { row.append( help( block.reason ) ); }
-				if ( linked ) { row.append( button( state.builder === 'elementor' ? 'Create independent copy for mapping' : 'Capture for mapping', function () { controller.captureReusableBlock( block.target ); }, false, state.busy || block.expandable === false ) ); }
+				if ( linked ) {
+                    var copyButton = button( state.builder === 'elementor' ? 'Create independent copy for mapping' : 'Capture for mapping', function () { controller.captureReusableBlock( block.target ); }, false, state.busy || block.expandable === false );
+                    if ( state.builder === 'elementor' ) {
+                        var settings = node( 'details' ); settings.append( node( 'summary', 'More options' ), copyButton ); row.append( settings );
+                    } else { row.append( copyButton ); }
+                }
 				wrap.append( row );
 			} );
 			return wrap;

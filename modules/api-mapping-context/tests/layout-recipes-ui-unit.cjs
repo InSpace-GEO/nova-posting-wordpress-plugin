@@ -717,12 +717,12 @@ async function categoryMounted(settings={}){const current=categoryDesign(),choic
   const expanded=clone(original);expanded.seal='copied-seal';expanded.reusable_blocks[0].mode='captured';expanded.source_receipt='copy-receipt';
   const t=await visualMounted({request:async(path)=>{if(path==='/design')return clone(original);if(path==='/reusable-block')return clone(expanded);}});
   await t.controller.capture(42);
-  assert(t.host.textContent.includes('Global widget #42'));assert(t.host.textContent.includes('Keep shared — fields are protected'));
-  assert(t.host.textContent.includes('Create independent copy for mapping'));assert(t.host.textContent.includes('will not edit the shared original'));
+  assert(t.host.textContent.includes('Global widget #42'));assert(t.host.textContent.includes('More options'));
+  assert(t.host.textContent.includes('Create independent copy for mapping'));assert(!t.host.textContent.includes('This page uses an independent copy.'));
   t.controller.edit(()=>{t.controller.state.recipe.bindings=[{target:'/document/0/settings/title',source:'/title',format:'html',required:true,instructions:'Keep this instruction'}];});
   const before=clone(t.controller.state.recipe.bindings);await t.controller.captureReusableBlock('/document/1');
   assert.equal(t.controller.state.error,false,t.controller.state.feedback);assert.deepEqual(t.controller.state.recipe.bindings,before);
-  assert(t.host.textContent.includes('Independent copy for mapping'));assert(t.host.textContent.includes('Each delivered page gets its own native copy'));
+  assert(t.host.textContent.includes('This page uses an independent copy.'));assert(!t.host.textContent.includes('Create independent copy for mapping'));
   assert(!t.calls.some(call=>['/save','/draft'].includes(call.path)));
  });
  await test('failed UX Block capture and changed existing fields retain the current mapping',async()=>{

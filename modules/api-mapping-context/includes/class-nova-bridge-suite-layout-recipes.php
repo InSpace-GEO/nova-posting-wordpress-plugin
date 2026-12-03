@@ -228,6 +228,15 @@ final class Nova_Bridge_Suite_Layout_Recipes {
     }
     private static function decorate_design( string $builder, string $mode, array $design ): array {
         if ( 'elementor' === $builder && 'static' === $mode && defined( 'ICL_SITEPRESS_VERSION' ) ) {
+            $languages = Nova_Bridge_Suite_Layout_Locales::term_locale_settings( 'page' );
+            foreach ( $design['reusable_blocks'] ?? [] as $index => $block ) {
+                if ( 'linked' !== $block['mode'] || 'global' !== $block['kind'] ) { continue; }
+                $linked = [];
+                foreach ( $languages['catalog'] as $language ) {
+                    if ( Nova_Bridge_Suite_Elementor_Reusable::linked_widget( (int) $block['source_id'], $language['code'] ) ) { $linked[] = $language['code']; }
+                }
+                $design['reusable_blocks'][$index]['linked_languages'] = $linked;
+            }
             $design['global_widget_choices'] = Nova_Bridge_Suite_Elementor_Reusable::fallback_choices( $design['reusable_blocks'] ?? [] );
         }
         foreach ( $design['suggested_bindings'] ?? [] as $hint ) { foreach ( $design['fields'] as &$field ) { if ( $field['target'] === $hint['target'] ) { $field = array_merge( $field, array_intersect_key( $hint, array_flip( [ 'label', 'instructions', 'required' ] ) ) ); } } unset( $field ); }

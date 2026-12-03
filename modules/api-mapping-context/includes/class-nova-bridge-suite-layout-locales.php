@@ -201,6 +201,17 @@ final class Nova_Bridge_Suite_Layout_Locales {
             Nova_Bridge_Suite_Elementor_Reusable::localized_widgets( $recipe['blueprint'], $recipe['widget_fallbacks'], $snapshot['catalog'], '', true );
             $snapshot['widget_fallbacks'] = $recipe['widget_fallbacks'];
         }
+        if ( 'wpml' === $snapshot['provider'] && 'static' === $recipe['mode'] && 'elementor' === $recipe['builder'] ) {
+            foreach ( Nova_Bridge_Suite_Elementor_Reusable::inventory( $recipe['blueprint'] ) as $block ) {
+                if ( 'linked' !== $block['mode'] || 'global' !== $block['kind'] ) { continue; }
+                foreach ( $snapshot['catalog'] as $language ) {
+                    if ( self::normalize( $language['locale'] ) === self::normalize( $snapshot['source_locale'] ) ) { continue; }
+                    $path = $block['target'];
+                    $snapshot['widget_fallbacks'][$path]['source'] = $block['source_id'];
+                    $snapshot['widget_fallbacks'][$path]['languages'][$language['code']] ??= 'auto';
+                }
+            }
+        }
         $fields = self::fields( $recipe['builder'], $recipe['blueprint'] ); $selected = [];
         foreach ( $recipe['locale_values'] ?? [] as $locale => $values ) {
             $matches = array_values( array_filter( $snapshot['catalog'] ?? [], static fn( $row ) => in_array( self::normalize( $locale ), [ self::normalize( $row['locale'] ), self::normalize( $row['code'] ) ], true ) ) );

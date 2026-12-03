@@ -40,6 +40,11 @@ final class Nova_Bridge_Suite_Elementor_Reusable {
         $settings = get_post_meta( $ref['id'], '_elementor_page_settings', true );
         return [ 'nodes' => $nodes, 'label' => $post->post_title ?: $label, 'kind' => $kind, 'custom_css' => is_string( $settings['custom_css'] ?? null ) ? $settings['custom_css'] : '' ];
     }
+    public static function linked_widget( int $source, string $language ): int {
+        $peer = (int) apply_filters( 'wpml_object_id', $source, 'elementor_library', false, $language );
+        return $peer !== $source ? $peer : 0;
+    }
+
     /** Published library widgets can be selected across WPML languages, including unlinked widgets. */
     public static function fallback_choices( array $blocks ): array {
         if ( ! array_filter( $blocks, static fn( $b ) => 'global' === $b['kind'] && 'linked' === $b['mode'] ) ) { return []; }
@@ -65,13 +70,14 @@ final class Nova_Bridge_Suite_Elementor_Reusable {
             if ( 'global' !== ( $ref['kind'] ?? '' ) || ! $ref['id'] || $ref['id'] !== ( $selection['source'] ?? null ) ) { self::fail( 'The global widget changed. Review its language selections.' ); }
             foreach ( $selection['languages'] as $code => $id ) {
                 $rows = array_filter( $catalog, static fn( $r ) => $r['code'] === $code );
-                if ( count( $rows ) !== 1 || ! is_int( $id ) || $id <= 0 || $id === $ref['id'] ) { self::fail( 'Select another published widget for a configured language.' ); }
+                if ( count( $rows ) !== 1 || ( 'auto' !== $id && ( ! is_int( $id ) || $id <= 0 || $id === $ref['id'] ) ) ) { self::fail( 'Select another published widget for a configured language.' ); }
                 if ( ! $checking && $code !== $language ) { continue; }
                 $dest = $id;
                 if ( ! $checking ) {
-                    $peer = (int) apply_filters( 'wpml_object_id', $ref['id'], 'elementor_library', false, $code );
-                    if ( $peer && $peer !== $ref['id'] ) { $dest = $peer; }
+                    $peer = self::linked_widget( $ref['id'], $code );
+                    if ( $peer ) { $dest = $peer; }
                 }
+                if ( 'auto' === $dest ) { continue; }
                 $source = self::library( $ref );
                 $alternate = self::library( [ 'id' => $dest, 'kind' => 'global' ] );
                 if ( empty( $source['nodes'][0]['widgetType'] ) || $source['nodes'][0]['widgetType'] !== ( $alternate['nodes'][0]['widgetType'] ?? null ) ) { self::fail( 'Choose a published global widget of the same Elementor widget type.' ); }
