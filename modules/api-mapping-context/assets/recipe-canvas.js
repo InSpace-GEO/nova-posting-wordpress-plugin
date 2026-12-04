@@ -336,6 +336,10 @@
 		if ( locator.strategy === 'custom_html' ) { if ( htmlTargets && htmlTargets.has( locator.marker ) ) { return htmlTargets.get( locator.marker ); }
             return locator.fallback ? valueMatch( document, locator.fallback ) : null; }
 		if ( locator.strategy === 'value_match' ) {
+			if ( locator.node_id === 'halo' ) {
+				var sampled = config.haloField && item.id === 'halo_' + config.haloField;
+				return valueMatch( document, sampled ? { text: locator.probe_text } : locator, undefined, diagnostic );
+			}
 			if ( locator.node_id === 'term_field' ) {
 				// Category copy must not bind to a product card, native description or sidebar.
 				return valueMatch( document, locator, function ( node ) {
@@ -523,7 +527,7 @@
 			marked.forEach( function ( node ) { node.classList.remove( 'nrc-target', 'nrc-discoverable', 'nrc-selected', 'nrc-assigned', 'nrc-protected', 'nrc-omitted', 'nrc-template-button' ); } ); marked.clear(); targets.clear(); containerTargets.clear();
 			var nodeFlags = new Map(), omittedOwners = new Set();
 			var htmlTargets = fields.some( function ( field ) { return field.locator.strategy === 'custom_html'; } ) ? customHtmlTargets( document ) : null;
-			var statuses = fields.map( function ( item ) { var diagnostic = {}, target = locate( document, item, config, htmlTargets, diagnostic ), shown = !! ( target && visible( target.node, win ) ); if ( target ) { targets.set( item.id, target ); if ( item.omitted ) { omittedOwners.add( target.owner ); } var flags = nodeFlags.get( target.node ) || { assigned: false, writable: false }; flags.discoverable = flags.discoverable || item.locator.node_id === 'acf' || item.locator.strategy === 'bricks' || !! item.locator.fallback; flags.assigned = flags.assigned || item.assigned; flags.writable = flags.writable || item.writable; nodeFlags.set( target.node, flags ); } return { field_id: item.id, target: item.target, visible: shown, precision: target ? target.precision : 'none', assigned: item.assigned, writable: item.writable, reason: ! target ? ( config.referenceType === 'term' && ! item.current_value ? 'empty_field' : diagnostic.reason || 'no_verified_locator' ) : ! shown ? 'not_visible_in_static_canvas' : '' }; } );
+			var statuses = fields.map( function ( item ) { var diagnostic = {}, target = locate( document, item, config, htmlTargets, diagnostic ), shown = !! ( target && visible( target.node, win ) ); if ( target ) { targets.set( item.id, target ); if ( item.omitted ) { omittedOwners.add( target.owner ); } var flags = nodeFlags.get( target.node ) || { assigned: false, writable: false }; flags.discoverable = flags.discoverable || item.locator.node_id === 'halo' || item.locator.node_id === 'acf' || item.locator.strategy === 'bricks' || !! item.locator.fallback; flags.assigned = flags.assigned || item.assigned; flags.writable = flags.writable || item.writable; nodeFlags.set( target.node, flags ); } return { field_id: item.id, target: item.target, visible: shown, precision: target ? target.precision : 'none', assigned: item.assigned, writable: item.writable, reason: ! target ? ( config.referenceType === 'term' && ! item.current_value ? 'empty_field' : diagnostic.reason || 'no_verified_locator' ) : ! shown ? 'not_visible_in_static_canvas' : '' }; } );
 			omittedOwners.forEach( function ( owner ) { mark( owner, 'nrc-omitted', true ); } ); nodeFlags.forEach( function ( flags, node ) { mark( node, 'nrc-target', true ); mark( node, 'nrc-discoverable', flags.discoverable ); mark( node, 'nrc-assigned', flags.assigned ); mark( node, 'nrc-protected', ! flags.writable ); } );
 			if ( fields.length && ! fields.some( function ( item ) { return item.locator.strategy === 'brizy'; } ) && document.querySelector( 'main .brz-wp-post-content' ) ) {
                 document.querySelectorAll( 'main .brz-root__container a.brz-btn[data-brz-custom-id]' ).forEach( function ( node ) {

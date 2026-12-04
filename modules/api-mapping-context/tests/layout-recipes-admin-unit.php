@@ -4,6 +4,8 @@ define( 'ABSPATH', __DIR__ );
 define( 'NOVA_BRIDGE_SUITE_VERSION', 'fixture-version' );
 define( 'NOVA_BRIDGE_SUITE_PLUGIN_FILE', dirname( __DIR__, 3 ) . '/nova-bridge-suite.php' );
 $administrator = true; $actions = []; $filters = []; $styles = []; $scripts = []; $localized = []; $checks = 0;
+function get_stylesheet_directory() { return __DIR__; }
+function is_wp_error( $value ) { return $value instanceof WP_Error; }
 function current_user_can( $capability ) { global $administrator; return $administrator && 'manage_options' === $capability; }
 function add_action( $name, $callback, $priority = 10 ) { global $actions; $actions[$name][] = $callback; }
 function add_filter( $name, $callback, $priority = 10 ) { global $filters; $filters[$name][] = $callback; }

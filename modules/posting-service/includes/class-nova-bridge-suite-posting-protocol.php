@@ -33,6 +33,11 @@ final class Nova_Bridge_Suite_Posting_Protocol {
             $name = substr( $schema['$ref'], strlen( '#/components/schemas/' ) );
             return isset( self::schemas()[ $name ] ) && self::matches( $value, self::schemas()[ $name ], $depth + 1 );
         }
+        if ( isset( $schema['anyOf'] ) ) {
+            $matched = false;
+            foreach ( $schema['anyOf'] as $option ) { if ( self::matches( $value, $option, $depth + 1 ) ) { $matched = true; break; } }
+            if ( ! $matched ) { return false; }
+        }
         if ( isset( $schema['oneOf'] ) ) {
             $count = 0;
             foreach ( $schema['oneOf'] as $option ) { $count += self::matches( $value, $option, $depth + 1 ) ? 1 : 0; }
@@ -142,6 +147,7 @@ final class Nova_Bridge_Suite_Posting_Protocol {
         foreach ( $template['definition']['fields'] as $field ) {
             $projected = [ 'id' => $field['id'], 'label' => $field['label'], 'value_type' => $field[ 1 === $version ? 'kind' : 'value_type' ], 'required' => $field['required'] ];
             if ( 3 === $version && array_key_exists( 'constraints', $field ) ) { $projected['constraints'] = $field['constraints']; }
+            if ( 3 === $version && isset( $field['members'] ) ) { $projected['members'] = $field['members']; }
             $public['fields'][] = $projected;
         }
         $public['groups'] = 3 === $version ? ( $template['definition']['groups'] ?? [] ) : [];

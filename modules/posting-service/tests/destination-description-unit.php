@@ -91,4 +91,23 @@ destination_check( $input['definition']['instructions'] === $export['instruction
 destination_check( ! str_contains( json_encode( $input ), 'reference_id' ) && ! str_contains( json_encode( $input ), '/meta_all/' ), 'Native addresses remain local.' );
 destination_error( Nova_Bridge_Suite_Writing_Adapter::template_input( $stock ), 'Mixed fitted/stock profiles cannot silently sync a stock subset.' );
 foreach ( [ 'image', 'list', 'link' ] as $type ) { $compound = $draft; $compound['fields']['/url']['description']['value_type'] = $type; destination_error( Nova_Bridge_Suite_Writing_Adapter::template_input( $compound ), 'Compound fields cannot silently become enabled scalar templates.' ); }
+require_once dirname( __DIR__, 3 ) . '/includes/class-nova-wordpress-halo-fields.php';
+function wp_kses_post( $value ) { return strip_tags( $value, '<p><b><em>' ); }
+foreach ( [ 'article_faq_questions' => [ 'question', 'answer' ], 'service_process_steps' => [ 'title', 'text' ] ] as $name => $keys ) {
+    $structured = $draft;
+    $path = '/@nova/custom-fields/halo/' . $name;
+    $id = Nova_Bridge_Suite_Writing_Adapter::field_id( $path );
+    $structured['fields'][$path] = destination_field( $name, 'repeatable' );
+    $structured['target_descriptors'][$path] = [ 'path' => $path, 'builder' => 'custom_field' ];
+    $structured['posting_fields'][$path] = [ 'provider' => 'halo', 'type' => 'array', 'name' => $name,
+        'schema' => [ 'maxItems' => 2, 'items' => [ 'properties' => array_fill_keys( $keys, [ 'type' => 'string' ] ) ] ] ];
+    $fit = static function ( $rows ) use ( $structured, $values, $id ) { return Nova_Bridge_Suite_Writing_Adapter::validate_fitted_values( $structured, $values + [ $id => $rows ] ); };
+    $one = [ $keys[0] => 'First', $keys[1] => '<p>Original.</p>' ];
+    destination_check( $fit( [ $one ] )[$path] === [ $one ], 'Native rows retain paired text and rich markup.' );
+    destination_check( ! array_key_exists( $path, Nova_Bridge_Suite_Writing_Adapter::validate_fitted_values( $structured, $values ) ), 'Absent optional lists preserve existing rows.' );
+    destination_check( [] === $fit( [] )[$path], 'Explicit empty list can clear an existing value.' );
+    foreach ( [ [ [ $keys[0] => 'Only a title' ] ], [ $one + [ 'extra' => 'Unknown' ] ], [ $one, $one, $one ], json_encode( [ $one ] ) ] as $invalid ) {
+        destination_error( $fit( $invalid ), 'Reject invalid member sets, overflow and pre-encoded strings.' );
+    }
+}
 echo 'PASS ' . $checks . " destination-description and local simulation assertions\n";
