@@ -7,6 +7,7 @@ require_once __DIR__ . '/class-nova-wordpress-atomic-option.php';
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 require_once dirname( __DIR__, 2 ) . '/posting-service/includes/class-nova-wordpress-environment.php';
 require_once __DIR__ . '/class-nova-bridge-suite-layout-page-types.php';
+require_once __DIR__ . '/class-nova-wordpress-halo-manifest.php';
 
 final class Nova_Bridge_Suite_Layout_Recipes {
     private const OPTION = 'nova_bridge_layout_recipes_v1';
@@ -16,6 +17,9 @@ final class Nova_Bridge_Suite_Layout_Recipes {
     public static function bootstrap(): void {
         if ( self::$bootstrapped ) { return; } self::$bootstrapped = true;
         add_action( 'rest_api_init', [ __CLASS__, 'routes' ], 1005 );
+        if ( defined( 'WP_CLI' ) && WP_CLI ) {
+            WP_CLI::add_command( 'nova halo import', [ 'Nova_WordPress_Halo_Manifest', 'cli_import' ] );
+        }
     }
     public static function routes(): void {
         foreach ( [ 'catalog' => [ 'GET', 'catalog' ], 'term-search' => [ 'POST', 'term_search' ], 'design' => [ 'POST', 'design' ], 'presentation' => [ 'POST', 'presentation' ], 'reusable-block' => [ 'POST', 'reusable_block' ], 'region' => [ 'POST', 'region' ], 'preview' => [ 'POST', 'preview' ], 'save' => [ 'POST', 'save' ], 'sync' => [ 'POST', 'sync' ], 'profile' => [ 'GET', 'profile' ], 'blank' => [ 'GET', 'blank' ], 'translate' => [ 'POST', 'translate' ] ] as $suffix => $operation ) {
@@ -354,6 +358,22 @@ final class Nova_Bridge_Suite_Layout_Recipes {
             // Editable Elementor settings can become editorial fields without an intermediate save.
             $fixed = 'elementor' === $design['builder'] && isset( $design['presentation_choices'] ) ? [] : Nova_Bridge_Suite_Layout_Custom_Fields::retained_meta( $design );
             $design['posting_field_choices'] = Nova_Bridge_Suite_Layout_Custom_Fields::editor_choices( substr( $resource, 10 ), (string) ( $design['blueprint']['template'] ?? '' ), $example, $fixed );
+            $reference = $design['visual_preview']['reference_id'] ?? 0;
+            if ( $reference && current_user_can( 'edit_post', $reference ) ) {
+                foreach ( $design['posting_field_choices'] as $path => $field ) {
+                    if ( 'halo' !== $field['provider'] || str_starts_with( $field['name'], 'seo_' ) || ! current_user_can( 'edit_post_meta', $reference, $field['key'] ) ) { continue; }
+                    $value = get_post_meta( $reference, $field['key'], true );
+                    $marker = Nova_WordPress_Halo_Manifest::marker( $field['name'], $design['visual_preview']['session_id'] );
+                    $locator = [ 'strategy' => 'value_match', 'node_id' => 'halo', 'reference_id' => $reference ];
+                    if ( null !== Nova_WordPress_Halo_Manifest::preview_sample( $field, $value, $marker ) ) {
+                        $locator['text'] = is_string( $value ) ? html_entity_decode( wp_strip_all_tags( $value ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) : '';
+                        $locator['probe_text'] = $marker;
+                    } elseif ( 'optional_second_image_id' === $field['name'] && $value ) {
+                        $locator['media'] = wp_get_attachment_url( (int) $value );
+                    } else { continue; }
+                    $design['preview_fields'][] = [ 'field_id' => 'halo_' . $field['name'], 'target' => $path, 'label' => $field['label'], 'writable' => true, 'locator' => $locator ];
+                }
+            }
         }
         return $design;
     }
@@ -569,7 +589,88 @@ final class Nova_Bridge_Suite_Layout_Recipes {
         if ( ! class_exists( 'Nova_Bridge_Suite_Static_Recipe_Adapter' ) || ! class_exists( 'Nova_Bridge_Suite_Posting_Settings' ) ) { return self::error( 'sync_unavailable', 'The posting-service integration is unavailable.', 503 ); }
         return self::response( Nova_Bridge_Suite_Static_Recipe_Adapter::sync_editor( Nova_Bridge_Suite_Posting_Settings::connection(), static function () use ( $body ) { return self::record( $body['id'], $body['revision'] ); } ) );
     }
-    private static function save_local( $request ) {
+    /** Seed one editable local layout. Reopening a preset preserves every manual revision. */
+    public static function import_halo( string $key ) {
+        return Nova_Bridge_Suite_Posting_Connection::authoring( static function () use ( $key ) { return self::import_halo_local( $key ); } );
+    }
+
+    private static function import_halo_local( string $key ) {
+        if ( ! current_user_can( 'manage_options' ) || self::receives_shared_layouts() ) { return self::error( 'forbidden', 'This installation cannot manage local layouts.', 403 ); }
+        $entries = Nova_WordPress_Halo_Manifest::read();
+        if ( is_wp_error( $entries ) ) { return $entries; }
+        if ( ! isset( $entries[$key] ) ) { return Nova_WordPress_Halo_Manifest::error( 'Unknown HALO destination.' ); }
+        $entry = $entries[$key];
+        $hash = hash( 'sha256', 'halo/v1|' . get_stylesheet() . '|' . $key );
+        $id = substr( $hash, 0, 8 ) . '-' . substr( $hash, 8, 4 ) . '-5' . substr( $hash, 13, 3 ) . '-a' . substr( $hash, 17, 3 ) . '-' . substr( $hash, 20, 12 );
+        $existing = self::record( $id );
+        if ( ! is_wp_error( $existing ) ) { return $existing; }
+        $example = Nova_WordPress_Halo_Manifest::example( $entry );
+        if ( is_wp_error( $example ) ) { return $example; }
+        $resource_id = 'post_type:' . $entry['post_type'];
+        $resource = self::resource( $resource_id );
+        if ( is_wp_error( $resource ) ) { return $resource; }
+        $selector = Nova_Bridge_Suite_Layout_URL_Routes::selector( $resource_id, [ 'reference_id' => $example ] );
+        $declared = '/' === $entry['route'] ? '/' : trailingslashit( wp_parse_url( home_url( $entry['route'] ), PHP_URL_PATH ) );
+        if ( $declared !== ( $selector['path_prefix'] ?? null ) ) { return Nova_WordPress_Halo_Manifest::error( 'The declared route does not match the WordPress permalink base for ' . $entry['example'] . '.' ); }
+        $core = Nova_Bridge_Suite_Recipe_Core::design( $resource, $example, 'static' );
+        if ( is_wp_error( $core ) ) { return $core; }
+        $design = self::decorate_design( 'core', 'static', Nova_Bridge_Suite_Recipe_Native_Media::describe( $core, $resource_id ) );
+        $design = Nova_Bridge_Suite_Recipe_Visual::enrich( $design, $resource, $example );
+        if ( empty( $design['source_reference'] ) || empty( $design['source_receipt'] ) ) { return Nova_WordPress_Halo_Manifest::error( 'The native example could not be captured.' ); }
+        $recipe = $design['recipe_preset'];
+        $recipe['instructions'] = trim( ( $entry['theme_prints_title'] ? 'The theme renders the H1. Omit the page title from the body. ' : '' ) . $entry['body']['rules'] );
+        $targets = [ '/document/title' => '/title', '/document/sections/0/body' => '/body' ];
+        if ( ! empty( $entry['excerpt'] ) ) { $targets[Nova_Bridge_Suite_Recipe_Native_Media::EXCERPT] = '/description'; }
+        if ( ! empty( $entry['featured_image'] ) ) { $targets[Nova_Bridge_Suite_Recipe_Native_Media::FEATURED] = '/image/url'; }
+        $available = array_column( $design['fields'], null, 'target' );
+        $recipe['bindings'] = [];
+        foreach ( $targets as $target => $source ) {
+            if ( empty( $available[$target]['writable'] ) ) { return Nova_WordPress_Halo_Manifest::error( "Unavailable WordPress destination $target." ); }
+            $binding = self::binding( $available[$target] );
+            $binding['source'] = $source;
+            if ( Nova_Bridge_Suite_Recipe_Native_Media::FEATURED === $target ) { $binding['native_media'] = true; }
+            $binding['required'] = in_array( $source, [ '/title', '/body' ], true );
+            $recipe['bindings'][] = $binding;
+        }
+        $fields = Nova_WordPress_Halo_Fields::catalog( $entry['post_type'], $example );
+        $content = [ 'title' => get_post_field( 'post_title', $example ), 'body' => get_post_field( 'post_content', $example ) ];
+        foreach ( [ 'required', 'optional' ] as $group ) {
+            foreach ( $entry['fields'][$group] ?? [] as $name ) {
+                if ( ! isset( $fields[$name] ) ) { return Nova_WordPress_Halo_Manifest::error( "HALO field $name is unavailable for " . $entry['example'] . '.' ); }
+                $field = $fields[$name] + [ 'required' => 'required' === $group ];
+                $path = Nova_Bridge_Suite_Layout_Custom_Fields::path( 'halo', $name );
+                $recipe['posting_fields'][$path] = $field;
+                $snapshot = Nova_WordPress_Halo_Fields::snapshot( $example, $field );
+                if ( is_wp_error( $snapshot ) ) { return $snapshot; }
+                if ( null !== $snapshot['value'] ) {
+                    $value = rest_sanitize_value_from_schema( $snapshot['value'], $field['schema'] );
+                    if ( is_wp_error( $value ) ) { return $value; }
+                    $content['halo'][$name] = $value;
+                }
+            }
+        }
+        $default = self::defaults()[$resource_id] ?? null;
+        $request = new WP_REST_Request( 'POST' );
+        $request->set_header( 'Content-Type', 'application/json' );
+        $request->set_body( wp_json_encode( [
+            'id' => $id, 'resource_id' => $resource_id, 'label' => 'HALO ' . $entry['nova_type'] . ' ' . $entry['route'],
+            'expected_revision' => 0, 'expected_default' => $default, 'posting_page_type' => $entry['nova_type'],
+            'seal' => $design['seal'], 'source_reference' => $design['source_reference'], 'source_receipt' => $design['source_receipt'],
+            'content' => $content, 'recipe' => $recipe,
+        ] ) );
+        return self::save_local( $request, null === $default, [ 'theme' => get_stylesheet(), 'destination' => $key, 'route' => $declared ] );
+    }
+
+    /** Two NOVA types may use different theme templates on the same WordPress post type. */
+    public static function current_halo_destination( array $record, array $default ): bool {
+        if ( empty( $record['halo_manifest'] ) || $record['halo_manifest']['theme'] !== get_stylesheet() || empty( $default['id'] ) ) { return false; }
+        $latest = self::record( $record['id'] );
+        $other = self::record( $default['id'], $default['revision'] );
+        return ! is_wp_error( $latest ) && ! is_wp_error( $other ) && $latest['revision'] === $record['revision']
+            && ! array_intersect( Nova_Bridge_Suite_Layout_Page_Types::selected( $record ), Nova_Bridge_Suite_Layout_Page_Types::selected( $other ) );
+    }
+
+    private static function save_local( $request, bool $set_default = true, ?array $halo_manifest = null ) {
         $body = self::body( $request ); if ( is_wp_error( $body ) ) { return $body; } $resource = self::resource( $body['resource_id'] ?? '' ); if ( is_wp_error( $resource ) ) { return $resource; } $recipe = self::reviewed( $body ); if ( is_wp_error( $recipe ) ) { return $recipe; }
         if ( ! empty( $recipe['fixed_terms'] ) ) {
             $terms = Nova_WordPress_Fixed_Terms::resolve( $recipe['fixed_terms'], $resource['post_type'] ?? '', '', true );
@@ -605,7 +706,7 @@ final class Nova_Bridge_Suite_Layout_Recipes {
         }
         $id = $body['id'] ?? wp_generate_uuid4(); $expected = $body['expected_revision'] ?? null; $label = $body['label'] ?? '';
         if ( ! self::uuid( $id ) || ! is_int( $expected ) || $expected < 0 || ! is_string( $label ) || '' === trim( $label ) || strlen( $label ) > 200 ) { return self::error( 'identity', 'Name the template and supply its saved revision.' ); }
-        $saved = self::mutate( Nova_WordPress_Environment::key( self::OPTION ), static function ( array $state ) use ( $body, $resource, $recipe, $schema, $content, $id, $expected, $label, $source, $locale_snapshot ) {
+        $saved = self::mutate( Nova_WordPress_Environment::key( self::OPTION ), static function ( array $state ) use ( $body, $resource, $recipe, $schema, $content, $id, $expected, $label, $source, $locale_snapshot, $set_default, $halo_manifest ) {
             $history = $state['profiles'][$id] ?? []; $latest = $history ? max( array_keys( $history ) ) : 0;
             $current_default = $state['defaults'][$resource['id']] ?? null; $expected_default = $body['expected_default'] ?? null;
             $identity = static function ( $entry ) { return is_array( $entry ) ? [ 'id' => $entry['id'] ?? '', 'revision' => $entry['revision'] ?? 0 ] : null; };
@@ -624,8 +725,12 @@ final class Nova_Bridge_Suite_Layout_Recipes {
                 $record['posting_page_types'] = $history[$latest]['posting_page_types'];
             }
             if ( $source ) { $record['source_reference'] = $source; $record['source_receipt'] = $body['source_receipt']; }
+            $preset = $halo_manifest ?? $history[$latest]['halo_manifest'] ?? null;
+            if ( $preset ) { $record['halo_manifest'] = $preset; }
             if ( 'core' !== $locale_snapshot['provider'] ) { $record['locale_preservation'] = $locale_snapshot; }
-            $state['profiles'][$id][$record['revision']] = $record; $state['defaults'][$resource['id']] = array_intersect_key( $record, array_flip( [ 'id', 'revision', 'label', 'mode', 'builder' ] ) ); return [ 'state' => $state, 'result' => $record + [ 'default_saved' => true, 'local_only' => true ] ];
+            $state['profiles'][$id][$record['revision']] = $record;
+            if ( $set_default ) { $state['defaults'][$resource['id']] = array_intersect_key( $record, array_flip( [ 'id', 'revision', 'label', 'mode', 'builder' ] ) ); }
+            return [ 'state' => $state, 'result' => $record + [ 'default_saved' => $set_default, 'local_only' => true ] ];
         } ); return is_wp_error( $saved ) ? $saved : $saved + self::posting_metadata( $saved );
     }
     private static function fits_resource( array $recipe, array $resource ) {

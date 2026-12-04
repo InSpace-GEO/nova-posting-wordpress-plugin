@@ -2,6 +2,8 @@
 
 Map NOVA content to WordPress layouts and receive publishing deliveries. Requires WordPress 6.9 or newer and PHP 8.0 or newer.
 
+[HALO theme presets](docs/halo-theme-presets.md)
+
 ## Install
 
 Download the installable plugin ZIP from this repository's Releases and upload it under **Plugins → Add New → Upload Plugin**. Use the release asset, which includes the WordPress plugin directory.

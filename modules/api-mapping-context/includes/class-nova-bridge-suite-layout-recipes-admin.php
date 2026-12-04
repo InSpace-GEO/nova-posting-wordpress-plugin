@@ -3,6 +3,7 @@
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 require_once dirname( __DIR__, 2 ) . '/posting-service/includes/class-nova-wordpress-environment.php';
+require_once __DIR__ . '/class-nova-wordpress-halo-manifest.php';
 
 final class Nova_Bridge_Suite_Layout_Recipes_Admin {
     private static $bootstrapped = false;
@@ -12,6 +13,7 @@ final class Nova_Bridge_Suite_Layout_Recipes_Admin {
         self::$bootstrapped = true;
         add_filter( 'nova_bridge_suite_settings_tabs', [ __CLASS__, 'tab' ], 102 );
         add_action( 'admin_enqueue_scripts', [ __CLASS__, 'assets' ], 20 );
+        add_action( 'admin_post_nova_halo_preset', [ __CLASS__, 'import_halo' ] );
     }
     public static function tab( array $tabs ): array { return [ 'layout-recipes' => [ 'label' => __( 'Create a content template', 'nova-bridge-suite' ), 'nav_parent' => 'layouts', 'render_callback' => [ __CLASS__, 'render' ] ] ] + $tabs; }
 
@@ -36,12 +38,33 @@ final class Nova_Bridge_Suite_Layout_Recipes_Admin {
         ] );
     }
 
+    public static function import_halo(): void {
+        check_admin_referer( 'nova_halo_preset_' . Nova_WordPress_Environment::identity() );
+        $key = $_POST['destination'] ?? null;
+        $result = Nova_Bridge_Suite_Layout_Recipes::import_halo( is_string( $key ) ? wp_unslash( $key ) : '' );
+        if ( is_wp_error( $result ) ) { wp_die( esc_html( $result->get_error_message() ), 'HALO layout', [ 'back_link' => true ] ); }
+        wp_safe_redirect( add_query_arg( [
+            'page' => 'nova-settings', 'tab' => 'layout-recipes', 'recipe_id' => $result['id'],
+        ], admin_url( 'options-general.php' ) ) );
+        exit;
+    }
+
     public static function render(): void {
         if ( ! current_user_can( 'manage_options' ) ) { return; }
         if ( Nova_Bridge_Suite_Layout_Recipes::receives_shared_layouts() ) {
             echo '<p>This installation receives shared layouts. Make changes on the installation that exports them.</p>';
             echo '<p><a class="button" href="' . esc_url( admin_url( 'options-general.php?page=nova-settings&tab=layouts#nova-shared-layouts' ) ) . '">Import shared layouts</a></p>';
             return;
+        }
+        $entries = Nova_WordPress_Halo_Manifest::read();
+        if ( is_wp_error( $entries ) ) {
+            echo '<p role="alert">' . esc_html( $entries->get_error_message() ) . '</p>';
+        } elseif ( $entries ) {
+            echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="nova_halo_preset">';
+            wp_nonce_field( 'nova_halo_preset_' . Nova_WordPress_Environment::identity() );
+            echo '<label>HALO theme layout <select name="destination">';
+            foreach ( $entries as $key => $entry ) { echo '<option value="' . esc_attr( $key ) . '">' . esc_html( $entry['nova_type'] . ' · ' . $entry['route'] . ' · ' . $entry['template'] ) . '</option>'; }
+            echo '</select></label> <button class="button">Open editable preset</button><p>First use saves the layout locally. Connect to NOVA to synchronize it.</p></form>';
         }
         echo '<section id="nova-layout-recipes-app" class="nlr"><p role="status">Loading template choices…</p></section>';
         echo '<noscript><p>Enable JavaScript to create and review your content template.</p></noscript>';
