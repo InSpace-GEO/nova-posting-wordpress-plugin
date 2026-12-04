@@ -3,9 +3,13 @@
 define( 'ABSPATH', __DIR__ );
 require dirname( __DIR__ ) . '/includes/class-nova-wordpress-fixed-terms.php';
 class WP_Error { public $code; public function __construct( $code, $message ) { $this->code = $code; } }
-function pll_is_translated_taxonomy( $taxonomy ) { return 'book_topic' === $taxonomy; }
+function pll_is_translated_taxonomy( $taxonomy ) { return in_array( $taxonomy, [ 'category', 'book_topic' ], true ); }
 function pll_default_language() { return 'en'; }
-function pll_get_term_translations( $id ) { return 43 === $id ? [ 'fr' => 43 ] : [ 'de' => 41, 'en' => 42 ]; }
+function pll_get_term_translations( $id ) {
+    if ( in_array( $id, [ 51, 52, 53 ], true ) ) { return [ 'fr' => 51, 'nl' => 52, 'en' => 53 ]; }
+    return 43 === $id ? [ 'fr' => 43 ] : [ 'de' => 41, 'en' => 42 ];
+}
+function pll_get_term( $id, $code ) { return pll_get_term_translations( $id )[$code] ?? 0; }
 function get_term( $id, $taxonomy ) {
     return (object) [ 'term_id' => $id, 'taxonomy' => $taxonomy, 'slug' => 'topic-' . $id, 'name' => 'Topic ' . $id, 'count' => $id - 40 ];
 }
@@ -18,6 +22,9 @@ function get_object_taxonomies( $type, $output ) {
 function is_wp_error( $value ) { return $value instanceof WP_Error; }
 function get_terms( $args ) {
     $slug = $args['slug']; $taxonomy = $args['taxonomy'];
+    if ( 'category' === $taxonomy && 'shared' === $slug ) {
+        return array_map( static fn( $id ) => (object) [ 'slug' => 'shared', 'term_id' => $id ], array_slice( $GLOBALS['shared_ids'], 0, $args['number'] ?? null ) );
+    }
     $id = [ 'topicGroup' => [ 'news' => 10, 'news-at' => 11 ], 'post_tag' => [ 'industry' => 12 ] ][$taxonomy][$slug] ?? 0;
     return $id ? [ (object) [ 'slug' => $slug, 'term_id' => $id ] ] : [];
 }
@@ -26,7 +33,7 @@ function apply_filters( $hook, $value, ...$args ) {
     if ( 'wpml_object_id' === $hook ) { return 'fr' === $args[2] ? 30 : null; }
     return $value;
 }
-function term_exists( $id, $taxonomy ) { return ( 'topicGroup' === $taxonomy && 30 === $id ) || ( 'post_tag' === $taxonomy && 12 === $id ); }
+function term_exists( $id, $taxonomy ) { return ( 'topicGroup' === $taxonomy && 30 === $id ) || ( 'post_tag' === $taxonomy && 12 === $id ) || ( 'category' === $taxonomy && in_array( $id, $GLOBALS['shared_ids'], true ) ); }
 function check( $ok, $description ) { if ( ! $ok ) { throw new RuntimeException( $description ); } }
 $rules = [
     [ 'taxonomy' => 'topicGroup', 'locale' => '*', 'slug' => 'news' ],
@@ -50,4 +57,13 @@ $regional = Nova_WordPress_Fixed_Terms::picker_term( get_term( 42, 'book_topic' 
 check( $regional['slug'] === 'topic-41' && $regional['translations'][0]['language'] === 'en', 'Use the local representative when editing that language.' );
 $orphan = Nova_WordPress_Fixed_Terms::picker_term( get_term( 43, 'book_topic' ), '' );
 check( $orphan['locale_only'] && $orphan['language'] === 'fr' && ! $orphan['translations'], 'Keep terms that only exist outside the main language selectable.' );
+$shared = [ [ 'taxonomy' => 'category', 'locale' => '*', 'slug' => 'shared' ] ];
+$GLOBALS['shared_ids'] = [ 51, 52, 53 ];
+check( ! is_wp_error( Nova_WordPress_Fixed_Terms::resolve( $shared, 'post', '', true ) ), 'Accept one translated group at save.' );
+foreach ( [ 'fr' => 51, 'nl' => 52, 'en' => 53 ] as $code => $id ) {
+    check( Nova_WordPress_Fixed_Terms::resolve( $shared, 'post', $code, false, $code ) === [ 'category' => [ $id ] ], 'Assign the linked category for ' . $code );
+}
+$GLOBALS['shared_ids'][] = 54;
+check( Nova_WordPress_Fixed_Terms::resolve( $shared, 'post', '', true )->code === 'fixed_term_missing', 'An unrelated fourth match blocks saving.' );
+check( Nova_WordPress_Fixed_Terms::resolve( $shared, 'post', 'nl', false, 'nl' )->code === 'fixed_term_missing', 'An unrelated fourth match also blocks delivery.' );
 echo "PASS fixed taxonomy assignments and locale scoping\n";
