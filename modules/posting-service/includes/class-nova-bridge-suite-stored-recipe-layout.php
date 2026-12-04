@@ -83,7 +83,10 @@ final class Nova_Bridge_Suite_Stored_Recipe_Layout {
             }
             if ( isset( $draft['posting_fields'][$path] ) ) {
                 $spec = $draft['posting_fields'][$path];
-                if ( ( $descriptor['builder'] ?? '' ) !== 'custom_field' || $field['description']['value_type'] !== ( 'halo' === $spec['provider'] ? Nova_WordPress_Halo_Fields::value_type( $spec ) : Nova_Bridge_Suite_Layout_Custom_Fields::value_type( $spec['type'] ) ) ) { self::fail( 'The approved editorial custom field has changed.' ); }
+                $expected_type = 'halo' === $spec['provider'] ? Nova_WordPress_Halo_Fields::value_type( $spec ) : Nova_Bridge_Suite_Layout_Custom_Fields::value_type( $spec['type'] );
+                // Frozen scalar revisions retain their original JSON-string writer.
+                $legacy_list = 'repeatable' === $expected_type && 'rich_text' === $field['description']['value_type'];
+                if ( ( $descriptor['builder'] ?? '' ) !== 'custom_field' || ( ! $legacy_list && $field['description']['value_type'] !== $expected_type ) ) { self::fail( 'The approved editorial custom field has changed.' ); }
                 $bindings[$path] = [ 'kind' => 'custom_field', 'mode' => $mode, 'name' => $spec['name'], 'provider' => $spec['provider'], 'key' => $spec['key'], 'type' => $spec['type'] ] + ( 'halo' === $spec['provider'] ? [ 'schema' => $spec['schema'] ] : [] );
                 continue;
             }

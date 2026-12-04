@@ -70,13 +70,32 @@ final class Nova_WordPress_Halo_Fields {
         return true;
     }
 
+    /** Member roles for native HALO records supported by the reference fitter. */
+    public static function repeatable_members( array $field ): array {
+        $roles = [
+            'article_faq_questions' => [ 'question' => 'text', 'answer' => 'rich_text' ],
+            'service_process_steps' => [ 'title' => 'text', 'text' => 'rich_text' ],
+        ][$field['name'] ?? ''] ?? [];
+        $properties = $field['schema']['items']['properties'] ?? [];
+        if ( ! $roles || ( $field['type'] ?? '' ) !== 'array' || array_diff_key( $roles, $properties ) || array_diff_key( $properties, $roles ) ) { return []; }
+        $members = [];
+        foreach ( $roles as $key => $type ) {
+            if ( 'string' !== ( $properties[$key]['type'] ?? '' ) ) { return []; }
+            $members[] = [ 'key' => $key, 'value_type' => $type, 'required' => true ];
+        }
+        return $members;
+    }
+
     public static function value_type( array $field ): string {
+        if ( self::repeatable_members( $field ) ) { return 'repeatable'; }
         return 'array' === $field['type'] || str_contains( $field['name'], 'rich_text' ) ? 'rich_text' : 'text';
     }
 
     public static function instructions( array $field ): string {
         $text = $field['schema']['description'] ?? '';
-        if ( 'array' === $field['type'] ) {
+        if ( self::repeatable_members( $field ) ) {
+            $text .= ' Select complete ordered records and keep the members of each record together.';
+        } elseif ( 'array' === $field['type'] ) {
             $text .= ' Return only a JSON array matching this schema, without a Markdown code fence: ' . wp_json_encode( $field['schema'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
         } elseif ( 'boolean' === $field['type'] ) {
             $text .= ' Return exactly true or false.';
