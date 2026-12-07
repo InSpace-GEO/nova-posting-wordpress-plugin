@@ -27,6 +27,13 @@ foreach ( $document as $name => $value ) { $acf_values[11][$acf_schema[$name]['k
 check( Nova_Bridge_Suite_Recipe_Visual::detected_builder( $resource, 11 ) === 'acf', 'A populated ACF component page must be detected.' );
 $posts[11]->post_content = '<p>Ordinary post body.</p>';
 check( Nova_Bridge_Suite_Recipe_Visual::detected_builder( $resource, 11 ) === 'core', 'Companion collections must not replace ordinary post content.' );
+$combined = visual_result( Nova_Bridge_Suite_Layout_Recipes::design( new RecipeRequest( [], [
+    'resource_id' => 'post_type:page', 'builder' => 'auto', 'reference_id' => 11, 'mode' => 'static', 'manual_selection' => true,
+] ) ) );
+$combined_fields = array_column( $combined['fields'], null, 'target' );
+check( 'acf' === $combined['builder'] && $combined_fields['/post_content']['value'] === '<p>Ordinary post body.</p>'
+    && ! empty( $combined_fields['/document/components/0/columns/0/body']['writable'] ) && empty( $combined['recipe_preset']['bindings'] ),
+    'A fresh automatic fixed capture exposes the editor and nested ACF fields together with no automatic bindings.' );
 $posts[11]->post_content = '';
 $fixed = Nova_Bridge_Suite_Recipe_ACF::design( 'page', 11, 'protected-template.php', '', true );
 check( ! is_wp_error( $fixed ) && Nova_Bridge_Suite_Recipe_Engine::digest( $fixed['blueprint']['document'] ) === Nova_Bridge_Suite_Recipe_Engine::digest( $document ), 'Fixed capture must preserve rows, empty links, settings and media exactly.' );

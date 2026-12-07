@@ -53,3 +53,24 @@ assert.equal(prepareStaticLayout(win,textDoc),1,'Content-named scroll animations
 assert.equal(scrollText.properties.opacity,'1');
 assert.deepEqual(deliberatelyHidden.properties,{});
 assert.deepEqual(closedAnswer.properties,{});
+
+const photoRoot = node({}, body);
+const photoUrl = 'https://example.test/treatment.jpg';
+function lazyPhoto(background) {
+    const photo = node({}, photoRoot);
+    photo.style = {backgroundImage:background, setProperty(key,value) {photo.properties[key] = value;}};
+    photo.children = [];
+    photo.textContent = 'Treatment';
+    photo.setAttribute('data-bg', photoUrl);
+    return photo;
+}
+const placeholder = lazyPhoto('url("data:image/svg+xml,%3Csvg%20viewBox=%220%200%20500%20300%22%3E%3C/svg%3E")');
+const artwork = lazyPhoto('url("data:image/svg+xml,%3Csvg%3E%3Cpath/%3E%3C/svg%3E")');
+const styled = lazyPhoto('url("data:image/svg+xml,%3Csvg%20style=%22background:red%22/%3E")');
+const existing = lazyPhoto('url("https://example.test/other.jpg")');
+photoRoot.querySelectorAll = selector => selector.startsWith(':not(img)[data-bg]') ? [placeholder,artwork,styled,existing] : [];
+const photoDoc = {documentElement:html,body,baseURI:photoUrl,querySelectorAll:() => [photoRoot]};
+assert.equal(prepareStaticLayout(win,photoDoc),1);
+assert.equal(placeholder.properties['background-image'],'url("' + photoUrl + '")');
+for (const retained of [artwork,styled,existing]) assert.deepEqual(retained.properties,{});
+assert.equal(prepareStaticLayout(win,photoDoc),0);
