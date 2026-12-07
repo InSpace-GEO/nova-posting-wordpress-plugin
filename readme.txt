@@ -1,5 +1,5 @@
 === NOVA WordPress Plugin ===
-Stable tag: 1.13.9
+Stable tag: 1.14.0
 Requires at least: 6.9
 Requires PHP: 8.0
 License: Proprietary
@@ -10,6 +10,9 @@ Map existing layouts and publish NOVA deliveries to WordPress. Includes optional
 Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge Suite before activating the new plugin. Open Settings > NOVA Settings to configure layouts, the connection and optional modules.
 
 == Changelog ==
+
+= 1.14.0 =
+* Map Kadence Advanced Text, button labels and links, tab titles, and image URLs and alt text. The mapping preview exposes fields inside Kadence tabs and Gutenslider slides.
 
 = 1.13.9 =
 * Save fixed categories with a shared Polylang slug and assign the linked term for each post language. Unrelated terms that share the slug still block saving.
