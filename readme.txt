@@ -1,5 +1,5 @@
 === NOVA WordPress Plugin ===
-Stable tag: 1.14.0
+Stable tag: 1.14.1
 Requires at least: 6.9
 Requires PHP: 8.0
 License: Proprietary
@@ -10,6 +10,10 @@ Map existing layouts and publish NOVA deliveries to WordPress. Includes optional
 Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge Suite before activating the new plugin. Open Settings > NOVA Settings to configure layouts, the connection and optional modules.
 
 == Changelog ==
+
+= 1.14.1 =
+* Fresh fixed-layout captures can map Classic Editor content and supported ACF fields together, including nested rows.
+* The mapping preview restores lazy-loaded background images when the theme uses an empty SVG placeholder.
 
 = 1.14.0 =
 * Map Kadence Advanced Text, button labels and links, tab titles, and image URLs and alt text. The mapping preview exposes fields inside Kadence tabs and Gutenslider slides.
