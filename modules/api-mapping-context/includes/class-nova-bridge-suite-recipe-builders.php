@@ -498,7 +498,7 @@ final class Nova_Bridge_Suite_Recipe_Native_Adapter {
     }
 
     private function structural( string $tag ): bool {
-        if ( 'gutenberg' === $this->builder ) { return in_array( $tag, [ 'core/group', 'core/columns', 'core/column', 'core/cover', 'core/buttons', 'core/details', 'core/list' ], true ) || Nova_Mapping_Gutenberg_Otter::structural( $tag ); }
+        if ( 'gutenberg' === $this->builder ) { return in_array( $tag, [ 'core/group', 'core/columns', 'core/column', 'core/cover', 'core/buttons', 'core/details', 'core/list' ], true ) || in_array( $tag, [ 'kadence/rowlayout', 'kadence/column', 'kadence/advancedbtn', 'kadence/tabs', 'kadence/tab', 'eedee/block-gutenslider', 'eedee/block-gutenslide' ], true ) || Nova_Mapping_Gutenberg_Otter::structural( $tag ); }
         if ( 'divi5' === $this->builder ) { return in_array( $tag, [ 'divi/placeholder', 'divi/section', 'divi/row', 'divi/row-inner', 'divi/column', 'divi/column-inner', 'divi/group', 'divi/accordion' ], true ); }
         if ( 'wpbakery' === $this->builder ) { return in_array( $tag, [ 'vc_row', 'vc_column', 'vc_row_inner', 'vc_column_inner', 'vc_tta_accordion', 'vc_tta_section', 'vc_tta_tabs', 'vc_tta_tour' ], true ); }
         if ( 'avada' === $this->builder ) { return in_array( $tag, [ 'fusion_builder_container', 'fusion_builder_row', 'fusion_builder_column', 'fusion_accordion', 'fusion_tabs' ], true ); }
@@ -608,8 +608,13 @@ final class Nova_Bridge_Suite_Recipe_Native_Adapter {
     }
 
     private static function gutenberg_removal_locked( array $block ): bool {
+        $lock = $block['attrs']['lock'] ?? [];
+        // Kadence saves explicitly disabled move/remove flags on editable columns.
+        if ( 'kadence/column' === ( $block['blockName'] ?? '' ) && is_array( $lock ) ) {
+            $lock = array_filter( $lock, static fn( $flag ) => false !== $flag );
+        }
         return in_array( $block['blockName'] ?? '', [ 'core/block', 'core/template-part', 'core/query', 'core/post-content' ], true )
-            || ! empty( $block['attrs']['lock'] ) || ! empty( $block['attrs']['templateLock'] );
+            || ! empty( $lock ) || ! empty( $block['attrs']['templateLock'] );
     }
 
     private static function gutenberg_section_removable( array $block ): bool {
@@ -718,8 +723,9 @@ final class Nova_Bridge_Suite_Recipe_Native_Adapter {
                     foreach ( nova_mapping_divi5_editorial_fields( $node ) as list( $control, $format, $kind ) ) {
                         $add( $path . '/attrs/' . $control, $format, $kind );
                     }
-                } elseif ( Nova_Mapping_Gutenberg_Otter::is_block( $name ) ) {
-                    foreach ( Nova_Mapping_Gutenberg_Otter::controls( $node ) as $suffix => $control ) {
+                } elseif ( str_starts_with( $name, 'kadence/' ) || Nova_Mapping_Gutenberg_Otter::is_block( $name ) ) {
+                    $adapter = str_starts_with( $name, 'kadence/' ) ? Nova_Mapping_Gutenberg_Kadence::class : Nova_Mapping_Gutenberg_Otter::class;
+                    foreach ( $adapter::controls( $node ) as $suffix => $control ) {
                         $add( $path . $suffix, $control['format'], $control['kind'], $control['value'] );
                         $last = count( $result['fields'] ) - 1;
                         $result['fields'][ $last ]['locator'] = Nova_Mapping_Gutenberg_Otter::locator( $path, $node, $suffix );
@@ -814,7 +820,7 @@ final class Nova_Bridge_Suite_Recipe_Native_Adapter {
             // WPBakery and Avada parent elements (tabs, carousels, content boxes, theme containers) hold editable children too.
             $acf_children = 'gutenberg' === $this->builder && str_starts_with( $native_tag, 'acf/' ) && ! empty( $children );
             if ( is_array( $children ) && ( $acf_children || $this->structural( $native_tag ) || ( in_array( $this->builder, [ 'wpbakery', 'avada' ], true ) && $children ) ) ) {
-                $mark_children = 'gutenberg' === $this->builder && ( $mark_core_children || $acf_children || Nova_Mapping_Gutenberg_Otter::is_block( $native_tag ) );
+                $mark_children = 'gutenberg' === $this->builder && ( $mark_core_children || $acf_children || str_starts_with( $native_tag, 'kadence/' ) || Nova_Mapping_Gutenberg_Otter::is_block( $native_tag ) );
                 $first_child_field = count( $result['fields'] );
                 $this->walk_inventory( $children, $child_path, $result, $node_protected, $node_context, [], $mark_children );
                 if ( 'gutenberg' === $this->builder && ! $node_protected && in_array( $native_tag, [ 'core/group', 'core/columns', 'core/column' ], true ) && self::gutenberg_section_removable( $node ) ) {
@@ -864,12 +870,14 @@ final class Nova_Bridge_Suite_Recipe_Native_Adapter {
                     Nova_Bridge_Suite_Recipe_Engine::put( $native, $target, wp_kses_post( $value ) );
                     return $native;
                 }
-                if ( $field['target'] === $target && Nova_Mapping_Gutenberg_Otter::is_block( (string) ( $field['element_type'] ?? '' ) ) ) {
+                $kadence = str_starts_with( $field['element_type'] ?? '', 'kadence/' );
+                if ( $field['target'] === $target && ( $kadence || Nova_Mapping_Gutenberg_Otter::is_block( (string) ( $field['element_type'] ?? '' ) ) ) ) {
+                    $adapter = $kadence ? Nova_Mapping_Gutenberg_Kadence::class : Nova_Mapping_Gutenberg_Otter::class;
                     $path = $field['node_target'];
                     $block = Nova_Bridge_Suite_Recipe_Engine::get( $native, $path );
                     $suffix = substr( $target, strlen( $path ) );
-                    $control = Nova_Mapping_Gutenberg_Otter::controls( $block )[ $suffix ];
-                    $block = Nova_Mapping_Gutenberg_Otter::bind( $block, $suffix, $control, $binding['format'], (string) $value );
+                    $control = $adapter::controls( $block )[ $suffix ];
+                    $block = $adapter::bind( $block, $suffix, $control, $binding['format'], (string) $value );
                     if ( is_wp_error( $block ) ) { return $block; }
                     Nova_Bridge_Suite_Recipe_Engine::put( $native, $path, $block );
                     return $native;
@@ -1111,7 +1119,7 @@ final class Nova_Bridge_Suite_Recipe_Native_Adapter {
     private function preview( array $blueprint ): string {
         $html = '';
         foreach ( $this->fields( $blueprint ) as $field ) {
-            $value = 'gutenberg' === $this->builder && ( 'core/button' === ( $field['element_type'] ?? '' ) || Nova_Mapping_Gutenberg_Otter::is_block( (string) ( $field['element_type'] ?? '' ) ) )
+            $value = 'gutenberg' === $this->builder && ( 'core/button' === ( $field['element_type'] ?? '' ) || str_starts_with( $field['element_type'] ?? '', 'kadence/' ) || Nova_Mapping_Gutenberg_Otter::is_block( (string) ( $field['element_type'] ?? '' ) ) )
                 ? $field['value'] : Nova_Bridge_Suite_Recipe_Engine::get( $blueprint, $field['target'] );
             if ( ! is_string( $value ) || '' === trim( $value ) ) { continue; }
             if ( 'divi4' === $this->builder && false !== strpos( $field['target'], '/attributes/' ) ) { $value = nova_mapping_divi_decode_attr( $value ); }
