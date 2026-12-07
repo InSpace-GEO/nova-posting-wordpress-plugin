@@ -2,6 +2,8 @@
 /** Editorial fields in Otter's native Gutenberg markup. */
 defined( 'ABSPATH' ) || exit;
 
+require_once __DIR__ . '/gutenberg-kadence.php';
+
 final class Nova_Mapping_Gutenberg_Otter {
     private const PREFIX = 'themeisle-blocks/';
     private const CONTAINERS = [ 'advanced-columns', 'advanced-column', 'button-group', 'accordion', 'accordion-item', 'icon-list' ];
@@ -46,7 +48,7 @@ final class Nova_Mapping_Gutenberg_Otter {
         return $controls;
     }
 
-    private static function dynamic( string $value ): bool {
+    public static function dynamic( string $value ): bool {
         return 1 === preg_match( '/\{\{|\$variable\(|\[\/?[a-z_][^\]]*\]|<script\b/i', $value );
     }
 
@@ -67,7 +69,7 @@ final class Nova_Mapping_Gutenberg_Otter {
         return $inner;
     }
 
-    private static function element( string $html, string $class, string $tag = '' ): ?array {
+    public static function element( string $html, string $class, string $tag = '' ): ?array {
         require_once __DIR__ . '/gutenberg-html-tag-cursor.php';
         $cursor = new Nova_Mapping_Otter_HTML_Tags( $html );
         $match = null;
@@ -144,11 +146,16 @@ final class Nova_Mapping_Gutenberg_Otter {
             $path = $parent . '/' . $index;
             $name = (string) $block['blockName'];
             $is_otter = self::is_block( $name );
-            if ( $block['innerBlocks'] ) { $block['innerBlocks'] = self::preview( $block['innerBlocks'], $path . '/innerBlocks', $mark_core_children || $is_otter || str_starts_with( $name, 'acf/' ) ); }
+            $kadence = str_starts_with( $name, 'kadence/' );
+            if ( $block['innerBlocks'] ) { $block['innerBlocks'] = self::preview( $block['innerBlocks'], $path . '/innerBlocks', $mark_core_children || $is_otter || $kadence || str_starts_with( $name, 'acf/' ) ); }
             $markers = [];
-            if ( $is_otter ) {
-                foreach ( self::controls( $block ) as $target => $control ) {
-                    $markers[$control['element']['start']][] = self::marker( $path, $block, $target );
+            if ( $is_otter || $kadence ) {
+                if ( 'kadence/singlebtn' === $name ) { unset( $block['attrs']['novaPreviewFields'] ); }
+                $controls = $kadence ? Nova_Mapping_Gutenberg_Kadence::controls( $block ) : self::controls( $block );
+                foreach ( $controls as $target => $control ) {
+                    $marker = self::marker( $path, $block, $target );
+                    if ( 'kadence/singlebtn' === $name ) { $block['attrs']['novaPreviewFields'][] = $marker; }
+                    else { $markers[$control['element']['start']][] = $marker; }
                 }
             } elseif ( ( $mark_core_children || self::body_preview_target( $block ) ) && ( $target = self::core_target( $name ) ) ) {
                 $markers[0][] = self::marker( $path, $block, $target );
