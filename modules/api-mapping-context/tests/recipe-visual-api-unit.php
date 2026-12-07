@@ -16,6 +16,9 @@ $administrator = true; $nonce_valid = true; $denied_caps = []; $posts[11]->post_
 $posts[11]->post_excerpt = '<p>The example&#039;s own summary.</p>'; $visual_thumbnails[11] = 3537;
 $resource = Nova_Bridge_Suite_Document_Mapping::resources()[0];
 $source_before = serialize( $posts[11] ); $settings_before = serialize( $options ); $writes_before = $writes;
+// Exercise the Core-only provider with no ACF group registered for this example.
+$previous_acf_schema = $acf_schema;
+$acf_schema = [];
 $design = visual_result( Nova_Bridge_Suite_Layout_Recipes::design( new RecipeRequest( [], [ 'resource_id'=>'post_type:page','builder'=>'auto','reference_id'=>11,'mode'=>'static','manual_selection'=>true ] ) ) );
 visual_ok( $design['builder'] === 'core', 'Auto capture identifies the real provider.' );
 $body_fields = array_values( array_filter( $design['fields'], static function ( $field ) { return empty( $field['native_media'] ); } ) );
@@ -103,3 +106,5 @@ visual_ok( $term_visual['preview_fields'][0]['locator']['control_path']===['name
 $body_locator=array_values(array_filter($term_visual['preview_fields'],static function($f){return $f['target']==='/document/sections/0/body';}));
 visual_ok( $body_locator[0]['locator']['control_path']===['description'], 'Term content uses its native archive-description locator.' );
 echo 'PASS '.$visual_checks." visual recipe API checks.\n";
+
+$acf_schema = $previous_acf_schema;

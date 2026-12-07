@@ -105,7 +105,16 @@
 			if ( set && /^(?:\s*https:\/\/[^\s,]+(?:\s+\d+(?:\.\d+)?[wx])?\s*)(?:,\s*https:\/\/[^\s,]+(?:\s+\d+(?:\.\d+)?[wx])?\s*)*$/.test( set ) ) { image.setAttribute( 'srcset', set ); } else if ( /^data:/i.test( image.getAttribute( 'srcset' ) || '' ) ) { image.removeAttribute( 'srcset' ); }
 		} );
 		root.querySelectorAll( lazyBackgrounds.map( function ( name ) { return ':not(img)[' + name + ']'; } ).join( ',' ) ).forEach( function ( element ) {
-			if ( element.closest( excluded ) || element.getAttribute( 'data-nova-static-media' ) === '1' || ( element.style.backgroundImage && element.style.backgroundImage !== 'none' ) ) { return; }
+			if ( element.closest( excluded ) || element.getAttribute( 'data-nova-static-media' ) === '1' ) { return; }
+            // Some lazy loaders reserve space with an empty SVG while their script loads the photo.
+            var background = element.style.backgroundImage || '';
+            if ( background && background !== 'none' ) {
+                var svg = /^url\(\s*(["']?)data:image\/svg\+xml,([^"'()]+)\1\s*\)$/i.exec( background );
+                if ( ! svg ) { return; }
+                try {
+                    if ( ! /^\s*<svg(?:\s+(?:xmlns|viewBox|width|height)\s*=\s*(?:"[^"<>]*"|'[^'<>]*'))*\s*(?:\/\s*>|>\s*<\/svg>)\s*$/i.test( decodeURIComponent( svg[2] ) ) ) { return; }
+                } catch ( error ) { return; }
+            }
 			var source = ''; lazyBackgrounds.some( function ( name ) { source = mediaUrl( element.getAttribute( name ), base ); return !! source; } );
 			if ( ! source || /^data:/i.test( source ) ) { return; }
 			// An empty image layer is sized by the disabled script; paint its sized container instead.

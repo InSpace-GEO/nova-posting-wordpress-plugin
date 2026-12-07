@@ -118,7 +118,7 @@ final class Nova_Bridge_Suite_Layout_Locales {
             if ( ! $post || $post->post_type !== $resource['post_type'] || ! current_user_can( 'edit_post', $post->ID ) ) {
                 $result['unavailable'][] = [ 'locale' => $row['locale'], 'reason' => 'The linked reference cannot be read.' ]; continue;
             }
-            $detected = Nova_Bridge_Suite_Recipe_Visual::detected_builder( $resource, $post->ID );
+            $detected = Nova_Bridge_Suite_Recipe_Visual::detected_builder( $resource, $post->ID, 'acf' === $builder && ! empty( $blueprint['fixed_layout'] ) );
             if ( is_wp_error( $detected ) || $detected !== $builder ) {
                 $result['unavailable'][] = [ 'locale' => $row['locale'], 'reason' => 'The linked reference uses a different native design.' ]; continue;
             }
