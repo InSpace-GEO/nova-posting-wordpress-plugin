@@ -14,12 +14,15 @@ require_once dirname( __DIR__ ) . '/adapters/embedded-article.php';
 
 final class Nova_Bridge_Suite_Recipe_Elementor {
     public const VERSION = 'nova-elementor-prototype-adapter-v1';
+    private const NODE_TYPES = [ 'container', 'e-flexbox', 'section', 'column', 'widget' ];
     private function error( string $message ): WP_Error { return Nova_Bridge_Suite_Recipe_Engine::error( 'elementor', $message ); }
     private function safe( callable $work ) { try { return $work(); } catch ( InvalidArgumentException $error ) { return $this->error( $error->getMessage() ); } catch ( Throwable $error ) { return $this->error( 'The complete native Elementor blueprint is unavailable.' ); } }
     private function walk( array $nodes, callable $visitor, array $path = [], int $depth = 0 ): void {
         if ( $depth > 32 || ! Nova_Bridge_Suite_Recipe_Engine::list_array( $nodes ) ) { Nova_Bridge_Suite_Recipe_Engine::fail( 'Elementor child arrays must remain ordered and bounded to 32 levels.' ); }
         foreach ( $nodes as $index => $node ) {
-            if ( ! is_array( $node ) || ! is_string( $node['id'] ?? null ) || '' === $node['id'] || strlen( $node['id'] ) > 128 || ! in_array( $node['elType'] ?? '', [ 'container', 'section', 'column', 'widget' ], true ) || ! is_array( $node['settings'] ?? null ) || ( isset( $node['elements'] ) && ! is_array( $node['elements'] ) ) ) { Nova_Bridge_Suite_Recipe_Engine::fail( 'A complete native Elementor node has an identity, registered kind, settings and ordered children.' ); }
+            // Elementor omits empty settings when serializing an atomic Flexbox.
+            if ( 'e-flexbox' === ( $node['elType'] ?? null ) && ! array_key_exists( 'settings', $node ) ) { $node['settings'] = []; }
+            if ( ! is_array( $node ) || ! is_string( $node['id'] ?? null ) || '' === $node['id'] || strlen( $node['id'] ) > 128 || ! in_array( $node['elType'] ?? '', self::NODE_TYPES, true ) || ! is_array( $node['settings'] ?? null ) || ( isset( $node['elements'] ) && ! is_array( $node['elements'] ) ) ) { Nova_Bridge_Suite_Recipe_Engine::fail( 'A complete native Elementor node has an identity, registered kind, settings and ordered children.' ); }
             $pointer = array_merge( $path, [ $index ] ); $visitor( $node, $pointer ); $this->walk( $node['elements'] ?? [], $visitor, array_merge( $pointer, [ 'elements' ] ), $depth + 1 );
         }
     }
@@ -45,7 +48,7 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
         $parts = Nova_Bridge_Suite_Recipe_Engine::parts( $target ); $position = array_search( 'settings', $parts, true );
         if ( false === $position || $position < 1 ) { Nova_Bridge_Suite_Recipe_Engine::fail( 'Only declared editorial Elementor settings can be bound.' ); }
         $node = Nova_Bridge_Suite_Recipe_Engine::get( $native, $this->pointer( array_slice( $parts, 0, $position ) ), $found );
-        if ( ! $found || ! is_array( $node ) || ! in_array( $node['elType'] ?? '', [ 'widget', 'container', 'section', 'column' ], true ) ) { Nova_Bridge_Suite_Recipe_Engine::fail( 'The binding does not resolve to an existing native element.' ); }
+        if ( ! $found || ! is_array( $node ) || ! in_array( $node['elType'] ?? '', self::NODE_TYPES, true ) ) { Nova_Bridge_Suite_Recipe_Engine::fail( 'The binding does not resolve to an existing native element.' ); }
         return [ $node, array_slice( $parts, $position + 1 ) ];
     }
     public function validate_binding( array $native, array $binding ) {
@@ -57,7 +60,7 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
                 if ( 'text-editor' !== ( $node['widgetType'] ?? '' ) || [ 'editor' ] !== $path ) { return $this->error( 'Choose a native Text Editor article.' ); }
                 return is_wp_error( $check ) ? $check : Nova_Mapping_Embedded_Article::validate( $native, $binding );
             }
-            list( $node, $path ) = $this->node_for_target( $native, $binding['target'] ); $widget = $node['widgetType'] ?? ''; $settings = $node['settings'];
+            list( $node, $path ) = $this->node_for_target( $native, $binding['target'] ); $widget = $node['widgetType'] ?? ''; $settings = $node['settings'] ?? [];
             if ( Nova_Bridge_Suite_Elementor_Reusable::reference( $node ) ) { Nova_Bridge_Suite_Recipe_Engine::fail( 'This is a shared Elementor component. Create an independent copy for mapping; NOVA never edits the shared original.' ); }
             $value = Nova_Bridge_Suite_Recipe_Engine::get( $native, $binding['target'], $found );
             $cursor = $settings; $dynamic = false;
@@ -300,7 +303,7 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
         $html = '';
         foreach ( $nodes as $node ) {
             $part = '';
-            $settings = $node['settings']; $widget = $node['widgetType'] ?? ''; $anchor = isset( $settings['_element_id'] ) ? ' id="' . htmlspecialchars( $settings['_element_id'], ENT_QUOTES, 'UTF-8' ) . '"' : '';
+            $settings = $node['settings'] ?? []; $widget = $node['widgetType'] ?? ''; $anchor = isset( $settings['_element_id'] ) ? ' id="' . htmlspecialchars( $settings['_element_id'], ENT_QUOTES, 'UTF-8' ) . '"' : '';
             if ( 'heading' === $widget ) { $tag = in_array( $settings['header_size'] ?? 'h2', [ 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p' ], true ) ? ( $settings['header_size'] ?? 'h2' ) : 'h2'; $part .= '<' . $tag . $anchor . '>' . wp_kses_post( $settings['title'] ?? '' ) . '</' . $tag . '>'; }
             elseif ( 'text-editor' === $widget ) { $part .= '<div' . $anchor . '>' . wp_kses_post( $settings['editor'] ?? '' ) . '</div>'; }
             elseif ( 'button' === $widget ) { $part .= '<span class="nova-recipe-button">' . wp_kses_post( $settings['text'] ?? '' ) . '</span>'; }
@@ -446,6 +449,14 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
         foreach ( $expected as $index => $node ) {
             $saved = $stored[$index] ?? null;
             if ( ! is_array( $node ) || ! is_array( $saved ) ) { continue; }
+            if ( 'e-flexbox' === ( $node['elType'] ?? '' ) && 'e-flexbox' === ( $saved['elType'] ?? '' ) ) {
+                if ( [] === ( $node['settings'] ?? null ) && ! array_key_exists( 'settings', $saved ) ) {
+                    unset( $expected[$index]['settings'] );
+                }
+                if ( ! array_key_exists( 'version', $node ) && '0.0' === ( $saved['version'] ?? null ) ) {
+                    $expected[$index]['version'] = '0.0';
+                }
+            }
             if ( 'container' === ( $node['elType'] ?? '' ) && ! array_key_exists( 'isInner', $node ) && false === ( $saved['isInner'] ?? null ) ) {
                 $expected[$index]['isInner'] = false;
             }
