@@ -56,6 +56,9 @@ final class Nova_Bridge_Suite_Recipe_Native_Media {
             if ( empty( $field['writable'] ) || ! is_array( $spec ) || ! is_string( $spec['id_target'] ?? null ) ) { break; }
             Nova_Bridge_Suite_Recipe_Engine::parts( $spec['id_target'] );
             $kind = $spec['kind'] ?? '';
+            if ( 'elementor_atomic' === $kind && $spec['id_target'] === $binding['target'] && $adapter instanceof Nova_Bridge_Suite_Recipe_Elementor ) {
+                return [ 'kind' => $kind, 'id_target' => $binding['target'] ];
+            }
             if ( 'brizy' === $kind && $spec['id_target'] === $binding['target'] && $adapter instanceof Nova_Bridge_Suite_Recipe_Brizy ) {
                 return [ 'kind' => $kind, 'id_target' => $binding['target'] ];
             }

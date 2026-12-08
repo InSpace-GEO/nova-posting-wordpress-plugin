@@ -47,6 +47,11 @@ final class Nova_Bridge_Suite_Native_Media {
                 $url_path = self::pointer( $url_target ); $id_path = self::pointer( $id_target ); $test = $payload;
                 if ( ! $url_path || ! $id_path || ! self::place( $test, $url_path, '' ) || ! self::place( $test, $id_path, 0 ) ) { return self::error( 'A native image target no longer belongs to its compiled media control.' ); }
                 $targets[$url_target] = true;
+            } elseif ( 'elementor_atomic' === ( $entry['kind'] ?? '' ) && 'elementor' === $builder ) {
+                require_once dirname( __DIR__, 2 ) . '/api-mapping-context/includes/class-nova-bridge-suite-elementor-atomic.php';
+                if ( $target !== ( $entry['id_target'] ?? null ) || ! Nova_Bridge_Suite_Elementor_Atomic::is_image_target( [ 'document' => $payload['elementor_data'] ?? [] ], $target ) ) {
+                    return self::error( 'Choose a captured Atomic Image source.' );
+                }
             } elseif ( 'acf' === $builder && 'acf' === ( $entry['kind'] ?? '' ) ) {
                 if ( null === $acf_fields ) {
                     require_once dirname( __DIR__, 2 ) . '/api-mapping-context/includes/class-nova-bridge-suite-recipe-acf.php';
@@ -123,6 +128,14 @@ final class Nova_Bridge_Suite_Native_Media {
                     if ( ! is_string( $url ) || '' === $url ) { return self::error( 'The retained native image has no readable attachment URL.' ); }
                 }
                 if ( 'featured' === $entry['kind'] ) { $result['featured'] = $id; }
+                elseif ( 'elementor_atomic' === $entry['kind'] ) {
+                    $document = [ 'document' => $result['payload']['elementor_data'] ];
+                    $src = Nova_Bridge_Suite_Recipe_Engine::get( $document, $entry['id_target'] );
+                    $src['value']['id'] = $id ? [ '$$type' => 'image-attachment-id', 'value' => $id ] : null;
+                    $src['value']['url'] = null;
+                    Nova_Bridge_Suite_Recipe_Engine::put( $document, $entry['id_target'], $id ? $src : null );
+                    $result['payload']['elementor_data'] = $document['document'];
+                }
                 elseif ( 'acf' === $entry['kind'] ) {
                     $document = [ 'document' => $result['payload']['meta_all']['acf'] ];
                     Nova_Bridge_Suite_Recipe_Engine::put( $document, $entry['id_target'], $id );

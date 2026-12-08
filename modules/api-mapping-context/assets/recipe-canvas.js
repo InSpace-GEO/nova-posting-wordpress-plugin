@@ -387,7 +387,19 @@
         } else if ( strategy === 'elementor' ) {
 			if ( ! safeId.test( id ) ) { return null; }
 			var scope = unique( document, '[data-elementor-id="' + config.referenceId + '"]' ); if ( ! scope ) { return null; }
-			owner = unique( scope, '[data-id="' + id + '"]' ); if ( ! owner ) { return null; }
+			if ( locator.element_type === 'e-image' || locator.element_type === 'e-paragraph' ) {
+                owner = unique( scope, '[data-interaction-id="' + id + '"]' );
+                if ( ! owner ) { return null; }
+                if ( locator.element_type === 'e-paragraph' && control === 'paragraph.value' && owner.matches( 'p,span' ) ) {
+                    return { node: owner, owner: owner, precision: 'field' };
+                }
+                if ( locator.element_type === 'e-image' && control === 'image.value.src' ) {
+                    var image = owner.matches( 'img' ) ? owner : unique( owner, 'img' );
+                    return image ? { node: image, owner: owner, precision: 'field' } : null;
+                }
+                return null;
+            }
+            owner = unique( scope, '[data-id="' + id + '"]' ); if ( ! owner ) { return null; }
 			var question = locator.element_type === 'nested-accordion' && /^items\.(\d+)\.item_title$/.exec( control );
 			if ( question ) {
 				var titles = Array.from( owner.querySelectorAll( '.e-n-accordion-item-title-text' ) ).filter( function ( title ) { return title.closest( '[data-widget_type="nested-accordion.default"]' ) === owner; } );
