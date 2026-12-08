@@ -137,6 +137,17 @@
 			var summary = details.querySelector( 'summary' ); if ( summary ) { summary.setAttribute( 'aria-expanded', 'true' ); }
 		} );
 		function nativeValue( owner, type, control ) { var id = owner.getAttribute( 'data-id' ); if ( ! safeId.test( id || '' ) || unique( scope, '[data-id="' + id + '"]' ) !== owner ) { return null; } return fields.find( function ( item ) { return item.writable && item.locator.strategy === 'elementor' && item.locator.reference_id === config.referenceId && item.locator.node_id === id && item.locator.element_type === type && controlPath( item.locator ) === control; } ); }
+        fields.forEach( function ( item ) {
+            var locator = item.locator;
+            if ( ! locator || locator.strategy !== 'elementor' || locator.reference_id !== config.referenceId ||
+                ! [ 'html', 'code-highlight', 'shortcode' ].includes( locator.element_type ) || controlPath( locator ) || ! safeId.test( locator.node_id ) ) { return; }
+            var owner = unique( scope, '[data-id="' + locator.node_id + '"]' );
+            if ( ! owner || owner.querySelector( '.nrc-widget-placeholder' ) || owner.getBoundingClientRect().height > 2 ) { return; }
+            var placeholder = document.createElement( 'span' );
+            placeholder.className = 'nrc-widget-placeholder';
+            placeholder.textContent = item.label;
+            owner.appendChild( placeholder );
+        } );
 		scope.querySelectorAll( '[data-widget_type="google_maps.default"]' ).forEach( function ( owner ) {
 			var id = owner.getAttribute( 'data-id' ); if ( ! safeId.test( id || '' ) || unique( scope, '[data-id="' + id + '"]' ) !== owner ) { return; }
 			var frame = unique( owner, 'iframe' ), field = nativeValue( owner, 'google_maps', 'address' ), placeholder = unique( owner, '.nrc-map-placeholder' ), address = field ? field.current_value : frame && ( frame.getAttribute( 'title' ) || frame.getAttribute( 'aria-label' ) ) || '';
