@@ -161,7 +161,12 @@
 		document.querySelectorAll( '[data-nova-preview-fields]' ).forEach( function ( node ) {
 			node.getAttribute( 'data-nova-preview-fields' ).split( ' ' ).forEach( function ( key ) { add( key, node, null ); } );
 		} );
-		var walker = document.createTreeWalker( document.body, 128 /* SHOW_COMMENT */ ), start;
+		document.querySelectorAll( '[data-nova-preview-image-field]' ).forEach( function ( wrapper ) {
+            var selector = wrapper.classList.contains( 'wp-block-theme-hero' ) ? '.hero__bg img' : '.wp-block-theme-contact-card__media img';
+            var image = unique( wrapper, selector );
+            if ( image ) { add( wrapper.getAttribute( 'data-nova-preview-image-field' ), image, null ); }
+        } );
+        var walker = document.createTreeWalker( document.body, 128 /* SHOW_COMMENT */ ), start;
 		while ( ( start = walker.nextNode() ) ) {
 			var block = /^nova-preview-block:([a-f0-9]{32})$/.exec( start.data );
 			if ( block ) {

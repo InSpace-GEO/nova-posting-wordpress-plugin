@@ -3,6 +3,7 @@
 defined( 'ABSPATH' ) || exit;
 
 require_once __DIR__ . '/gutenberg-kadence.php';
+require_once __DIR__ . '/gutenberg-theme.php';
 
 final class Nova_Mapping_Gutenberg_Otter {
     private const PREFIX = 'themeisle-blocks/';
@@ -146,10 +147,18 @@ final class Nova_Mapping_Gutenberg_Otter {
             $path = $parent . '/' . $index;
             $name = (string) $block['blockName'];
             $is_otter = self::is_block( $name );
+            $theme = Nova_Mapping_Gutenberg_Theme::wrapper( $name );
             $kadence = str_starts_with( $name, 'kadence/' );
-            if ( $block['innerBlocks'] ) { $block['innerBlocks'] = self::preview( $block['innerBlocks'], $path . '/innerBlocks', $mark_core_children || $is_otter || $kadence || str_starts_with( $name, 'acf/' ) ); }
+            if ( $block['innerBlocks'] ) { $block['innerBlocks'] = self::preview( $block['innerBlocks'], $path . '/innerBlocks', $mark_core_children || $theme || $is_otter || $kadence || str_starts_with( $name, 'acf/' ) ); }
             $markers = [];
-            if ( $is_otter || $kadence ) {
+            if ( $theme ) {
+                unset( $block['attrs']['novaPreviewMediaField'] );
+                foreach ( Nova_Mapping_Gutenberg_Theme::controls( $block ) as $target => $control ) {
+                    $marker = self::marker( $path, $block, $target );
+                    if ( '/attrs/mediaId' === $target ) { $block['attrs']['novaPreviewMediaField'] = $marker; }
+                    else { $markers[$control['element']['start']][] = $marker; }
+                }
+            } elseif ( $is_otter || $kadence ) {
                 if ( 'kadence/singlebtn' === $name ) { unset( $block['attrs']['novaPreviewFields'] ); }
                 $controls = $kadence ? Nova_Mapping_Gutenberg_Kadence::controls( $block ) : self::controls( $block );
                 foreach ( $controls as $target => $control ) {
