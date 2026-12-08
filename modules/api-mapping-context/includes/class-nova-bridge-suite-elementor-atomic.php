@@ -44,15 +44,30 @@ final class Nova_Bridge_Suite_Elementor_Atomic {
 
     /** Atomic Paragraph strips all other tags when rendering its inline value. */
     public static function needs_body( string $html ): bool {
-        return strip_tags( $html, '<b><strong><sup><sub><s><em><u><a><del><span><br>' ) !== $html;
+        return strip_tags( $html, '<b><strong><sup><sub><s><em><u><ul><ol><li><blockquote><a><del><span><br>' ) !== $html;
+    }
+
+    /** Preserve active links and unresolved dynamic destinations when expanding a paragraph. */
+    private static function has_link( array $settings ): bool {
+        $link = $settings['link'] ?? null;
+        if ( isset( $settings['__dynamic__']['link'] ) ) { return true; }
+        if ( null === $link || [] === $link || ! empty( $link['disabled'] ) ) { return false; }
+        if ( ! self::literal( $link, 'link' ) || ! is_array( $link['value'] ) ) { return true; }
+
+        $destination = $link['value']['destination'] ?? $link['value']['href'] ?? null;
+        if ( null === $destination || '' === $destination || ! empty( $destination['disabled'] ) ) { return false; }
+        if ( self::literal( $destination, 'url' ) ) { return '' !== $destination['value'] && null !== $destination['value']; }
+        return true;
     }
 
     /** Keep one layout slot so bindings on its siblings still resolve after expansion. */
     public static function body( array $node, string $html ): array {
-        if ( ! empty( $node['settings']['link'] ) || ! empty( $node['elements'] ) ) {
+        if ( self::has_link( $node['settings'] ?? [] ) || ! empty( $node['elements'] ) ) {
             throw new InvalidArgumentException( 'Map block-level rich text to an unlinked paragraph or a Text Editor.' );
         }
-        if ( preg_match( '/\[\/?[a-zA-Z_][^\]]*\]|<!--\s*\/?wp:/i', $html ) ) {
+        $has_shortcode = str_contains( $html, '[' ) && ! empty( $GLOBALS['shortcode_tags'] )
+            && preg_match( '/' . get_shortcode_regex() . '/s', $html );
+        if ( $has_shortcode || preg_match( '/<!--\s*\/?wp:/i', $html ) ) {
             throw new InvalidArgumentException( 'Supply editorial HTML without shortcodes or block directives.' );
         }
         $document = new DOMDocument();
@@ -72,7 +87,7 @@ final class Nova_Bridge_Suite_Elementor_Atomic {
             $parts[] = $fragment;
         }
         if ( '' !== trim( $inline ) ) { $parts[] = $inline; }
-        unset( $node['widgetType'], $node['settings']['paragraph'], $node['settings']['tag'] );
+        unset( $node['widgetType'], $node['settings']['paragraph'], $node['settings']['tag'], $node['settings']['link'] );
         $node['elType'] = 'e-div-block';
         $node['elements'] = [];
         foreach ( $parts as $index => $part ) {

@@ -50,3 +50,21 @@ $output = good( Nova_Bridge_Suite_Recipe_Engine::compile( $recipe, [ 'classic' =
 $nodes = $output['writer_payload']['elementor_data'][0]['elements'];
 check( count( $nodes ) === 2 && $nodes[0]['settings']['editor'] === $html, 'Classic editor retains the HTML and the shortcode section is omitted' );
 check( $nodes[1]['elType'] === 'e-div-block' && count( $nodes[1]['elements'] ) === 3 && str_contains( $nodes[1]['elements'][2]['settings']['editor'], '<td>Cell</td>' ), 'Atomic body retains every top-level block in an editable child' );
+
+// Use the typed destination stored by Elementor. Its renderer derives href from this value.
+$linked = $paragraph;
+$linked['settings']['link'] = $prop( 'link', [ 'destination' => $prop( 'url', 'https://example.test/event' ) ] );
+$target = binding( '/document/0/settings/paragraph/value', '/body', 'html' );
+foreach ( [ '<ul><li>One</li></ul>', '<ol><li>Two</li></ol>', '<blockquote>Three</blockquote>' ] as $supported ) {
+    $changed = good( $adapter->bind( [ 'document' => [ $linked ] ], $target, $supported ), 'Native linked paragraph accepts supported markup' );
+    $expected = $linked;
+    $expected['settings']['paragraph']['value'] = $supported;
+    check( $changed['document'][0] === $expected, 'Keep the original linked widget and its settings' );
+}
+bad( $adapter->bind( [ 'document' => [ $linked ] ], $target, '<h2>Section</h2>' ), 'Protect an active link during structural expansion' );
+foreach ( [ null, $prop( 'url', '' ) ] as $destination ) {
+    $cleared = $linked;
+    $cleared['settings']['link']['value']['destination'] = $destination;
+    $body = good( $adapter->bind( [ 'document' => [ $cleared ] ], $target, '<p>Figure [A] shows the layout.</p>' ), 'Expand body with a cleared link and bracketed prose' );
+    check( $body['document'][0]['elements'][0]['settings']['editor'] === '<p>Figure [A] shows the layout.</p>' && ! isset( $body['document'][0]['settings']['link'] ), 'Keep bracketed prose and avoid adding a wrapper link' );
+}
