@@ -286,13 +286,17 @@ final class Nova_Bridge_Suite_Recipe_Engine {
      * @param array $kept   Targets of bindings that still show content.
      */
     public static function vacant_elements( array $native, array $fields, array $empty, array $kept, array $omissions = [] ): array {
-        $nodes = []; $owners = [];
-        foreach ( $fields as $field ) { if ( is_string( $field['target'] ?? null ) && is_string( $field['node_target'] ?? null ) ) { $nodes[ $field['target'] ] = $field['node_target']; $owners[ $field['node_target'] ] = true; } }
+        $nodes = []; $owners = []; $retained = [];
+        foreach ( $fields as $field ) {
+            if ( ! is_string( $field['target'] ?? null ) || ! is_string( $field['node_target'] ?? null ) ) { continue; }
+            $nodes[$field['target']] = $field['node_target']; $owners[$field['node_target']] = true;
+            if ( ! empty( $field['retain_container'] ) ) { $retained[$field['node_target']] = true; }
+        }
         $inside = static function ( string $pointer, string $root ): bool { return $pointer === $root || 0 === strpos( $pointer, $root . '/' ); };
         $removed = array_fill_keys( $omissions, true ); $vacant = false;
         foreach ( $empty as $target ) {
             $node = $nodes[ $target ] ?? null;
-            if ( null === $node || ! self::element_pointer( $node ) ) { continue; }
+            if ( null === $node || isset( $retained[$node] ) || ! self::element_pointer( $node ) ) { continue; }
             foreach ( $kept as $other ) { if ( $inside( $nodes[ $other ] ?? $other, $node ) ) { continue 2; } }
             $removed[ $node ] = true; $vacant = true;
         }
@@ -310,7 +314,7 @@ final class Nova_Bridge_Suite_Recipe_Engine {
             foreach ( array_keys( $removed + $emptied ) as $pointer ) { $lists[ $parent( $pointer ) ] = true; }
             foreach ( array_keys( $lists ) as $list_pointer ) {
                 $owner = $parent( $list_pointer );
-                if ( isset( $removed[ $owner ] ) || isset( $emptied[ $owner ] ) || ! self::element_pointer( $owner ) ) { continue; }
+                if ( isset( $retained[$owner] ) || isset( $removed[ $owner ] ) || isset( $emptied[ $owner ] ) || ! self::element_pointer( $owner ) ) { continue; }
                 $list = self::get( $native, $list_pointer, $found );
                 if ( ! $found || ! self::list_array( $list ) || ! $list ) { continue; }
                 // A visible label can live on its widget while owning a child panel.
@@ -428,7 +432,7 @@ final class Nova_Bridge_Suite_Recipe_Engine {
                 $article = Nova_Mapping_Gutenberg_Article::render( $native, Nova_Mapping_Gutenberg_Article::after_omissions( $recipe['article'], $removed ), (string) ( $state['post_fields']['title'] ?? $normalized['title'] ?? '' ) );
                 $native = $article['blueprint']; $state['warnings'] = array_merge( $state['warnings'], $article['warnings'] );
             }
-            $result = self::checked( $adapter->finalize( $native, $seed, [ 'recipe' => $recipe, 'content' => $normalized, 'regions' => $state['regions'] ] ) );
+            $result = self::checked( $adapter->finalize( $native, $seed, [ 'recipe' => $recipe, 'content' => $normalized, 'regions' => $state['regions'], 'native_media' => $state['native_media'] ?? [] ] ) );
             if ( isset( $recipe['article'] ) ) { $result['preview_html'] = $result['writer_payload']['native_document']; }
             if ( ! is_array( $result ) || ! isset( $result['native_document'], $result['writer_payload'], $result['preview_html'] ) || ! is_array( $result['writer_payload'] ) || ! is_string( $result['preview_html'] ) ) { self::fail( 'The adapter did not return a complete native document, writer payload and structure preview.' ); }
             if ( ! empty( $state['post_fields'] ) ) { $result['post_fields'] = $state['post_fields']; }
