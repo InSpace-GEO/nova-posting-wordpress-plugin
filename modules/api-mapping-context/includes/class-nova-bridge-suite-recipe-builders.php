@@ -70,7 +70,12 @@ final class Nova_Bridge_Suite_Recipe_Builders {
             // builder. Their native renderers use these per-post flags, not the retained tree.
             // Keep native_carriers() conservative for callers protecting stored documents.
             if ( 'bricks' === $builder ) { return 'bricks' === get_post_meta( $post_id, '_bricks_editor_mode', true ); }
-            if ( 'elementor' === $builder ) { return (bool) get_post_meta( $post_id, '_elementor_edit_mode', true ); }
+            if ( 'elementor' === $builder ) {
+                if ( 'builder' !== get_post_meta( $post_id, '_elementor_edit_mode', true ) ) { return false; }
+                $data = get_post_meta( $post_id, '_elementor_data', true );
+                // An empty Elementor draft can coexist with a complete WordPress block body.
+                return ! ( in_array( $data, [ '', '[]', [] ], true ) && function_exists( 'has_blocks' ) && has_blocks( get_post( $post_id )->post_content ) );
+            }
             if ( 'beaver' === $builder ) { return (bool) get_post_meta( $post_id, '_fl_builder_enabled', true ); }
             return true;
         } ) );
@@ -320,7 +325,7 @@ final class Nova_Bridge_Suite_Recipe_Native_Adapter {
                 if ( 'divi5' === $this->builder ) {
                     $checked = nova_mapping_divi5_validate_create_document( (string) $post->post_content );
                     if ( is_wp_error( $checked ) ) { return $checked; }
-                } elseif ( preg_match( '/\[(?:vc_|fusion_|et_pb_)|<!--\s+wp:divi\//i', $post->post_content ) || Nova_Mapping_Qode_Bridge::has_layout( $post->post_content ) || get_post_meta( $post_id, '_fl_builder_enabled', true ) || get_post_meta( $post_id, '_breakdance_data', true ) || 'builder' === get_post_meta( $post_id, '_elementor_edit_mode', true ) ) {
+                } elseif ( preg_match( '/\[(?:vc_|fusion_|et_pb_)|<!--\s+wp:divi\//i', $post->post_content ) || Nova_Mapping_Qode_Bridge::has_layout( $post->post_content ) || get_post_meta( $post_id, '_fl_builder_enabled', true ) || get_post_meta( $post_id, '_breakdance_data', true ) || ( 'builder' === get_post_meta( $post_id, '_elementor_edit_mode', true ) && ! has_blocks( $post->post_content ) ) ) {
                     return Nova_Bridge_Suite_Recipe_Builders::error( 'reference', 'Choose the native builder adapter for this content item.' );
                 }
                 // Divi's frontend block parser expands global layouts. Capture the stored nodes and their references.
