@@ -13,6 +13,7 @@ final class Nova_Bridge_Suite_Layout_Recipes_Admin {
         self::$bootstrapped = true;
         add_filter( 'nova_bridge_suite_settings_tabs', [ __CLASS__, 'tab' ], 102 );
         add_action( 'admin_enqueue_scripts', [ __CLASS__, 'assets' ], 20 );
+        add_action( 'admin_post_nova_halo_draft_policy', [ __CLASS__, 'save_halo_draft_policy' ] );
         add_action( 'admin_post_nova_halo_preset', [ __CLASS__, 'import_halo' ] );
     }
     public static function tab( array $tabs ): array { return [ 'layout-recipes' => [ 'label' => __( 'Create a content template', 'nova-bridge-suite' ), 'nav_parent' => 'layouts', 'render_callback' => [ __CLASS__, 'render' ] ] ] + $tabs; }
@@ -38,11 +39,20 @@ final class Nova_Bridge_Suite_Layout_Recipes_Admin {
         ] );
     }
 
+    public static function save_halo_draft_policy(): void {
+        check_admin_referer( 'nova_halo_draft_policy' );
+        if ( ! current_user_can( 'manage_options' ) ) { wp_die( 'Administrator access required.', '', [ 'response' => 403 ] ); }
+        update_option( Nova_WordPress_Halo_Manifest::KEEP_DRAFTS_OPTION, isset( $_POST['keep_drafts'] ) ? '1' : '0', false );
+        wp_safe_redirect( admin_url( 'options-general.php?page=nova-settings&tab=layout-recipes' ) );
+        exit;
+    }
+
     public static function import_halo(): void {
         check_admin_referer( 'nova_halo_preset_' . Nova_WordPress_Environment::identity() );
         $key = $_POST['destination'] ?? null;
-        $result = Nova_Bridge_Suite_Layout_Recipes::import_halo( is_string( $key ) ? wp_unslash( $key ) : '' );
+        $result = Nova_Bridge_Suite_Layout_Recipes::import_halo( is_string( $key ) ? wp_unslash( $key ) : '', isset( $_POST['refresh'] ) );
         if ( is_wp_error( $result ) ) { wp_die( esc_html( $result->get_error_message() ), 'HALO layout', [ 'back_link' => true ] ); }
+        if ( ! empty( $result['refresh_skipped'] ) ) { wp_die( 'This layout was saved manually or has no import baseline. Its mapping was preserved.', 'HALO layout', [ 'back_link' => true, 'response' => 200 ] ); }
         wp_safe_redirect( add_query_arg( [
             'page' => 'nova-settings', 'tab' => 'layout-recipes', 'recipe_id' => $result['id'],
         ], admin_url( 'options-general.php' ) ) );
@@ -51,12 +61,17 @@ final class Nova_Bridge_Suite_Layout_Recipes_Admin {
 
     public static function render(): void {
         if ( ! current_user_can( 'manage_options' ) ) { return; }
+        $entries = Nova_WordPress_Halo_Manifest::read();
+        if ( ! is_wp_error( $entries ) && $entries ) {
+            echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="nova_halo_draft_policy">';
+            wp_nonce_field( 'nova_halo_draft_policy' );
+            echo '<label><input type="checkbox" name="keep_drafts" value="1" ' . checked( '0' !== get_option( Nova_WordPress_Halo_Manifest::KEEP_DRAFTS_OPTION, '1' ), true, false ) . '> Keep existing drafts in draft when NOVA updates them</label> <button class="button">Save draft setting</button></form>';
+        }
         if ( Nova_Bridge_Suite_Layout_Recipes::receives_shared_layouts() ) {
             echo '<p>This installation receives shared layouts. Make changes on the installation that exports them.</p>';
             echo '<p><a class="button" href="' . esc_url( admin_url( 'options-general.php?page=nova-settings&tab=layouts#nova-shared-layouts' ) ) . '">Import shared layouts</a></p>';
             return;
         }
-        $entries = Nova_WordPress_Halo_Manifest::read();
         if ( is_wp_error( $entries ) ) {
             echo '<p role="alert">' . esc_html( $entries->get_error_message() ) . '</p>';
         } elseif ( $entries ) {
@@ -64,7 +79,7 @@ final class Nova_Bridge_Suite_Layout_Recipes_Admin {
             wp_nonce_field( 'nova_halo_preset_' . Nova_WordPress_Environment::identity() );
             echo '<label>HALO theme layout <select name="destination">';
             foreach ( $entries as $key => $entry ) { echo '<option value="' . esc_attr( $key ) . '">' . esc_html( $entry['nova_type'] . ' · ' . $entry['route'] . ' · ' . $entry['template'] ) . '</option>'; }
-            echo '</select></label> <button class="button">Open editable preset</button><p>First use saves the layout locally. Connect to NOVA to synchronize it.</p></form>';
+            echo '</select></label> <button class="button">Open editable preset</button> <button class="button" name="refresh" value="1">Refresh unedited preset</button><p>First use saves the layout locally. Connect to NOVA to synchronize it.</p></form>';
         }
         echo '<section id="nova-layout-recipes-app" class="nlr"><p role="status">Loading template choices…</p></section>';
         echo '<noscript><p>Enable JavaScript to create and review your content template.</p></noscript>';

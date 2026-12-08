@@ -590,11 +590,11 @@ final class Nova_Bridge_Suite_Layout_Recipes {
         return self::response( Nova_Bridge_Suite_Static_Recipe_Adapter::sync_editor( Nova_Bridge_Suite_Posting_Settings::connection(), static function () use ( $body ) { return self::record( $body['id'], $body['revision'] ); } ) );
     }
     /** Seed one editable local layout. Reopening a preset preserves every manual revision. */
-    public static function import_halo( string $key ) {
-        return Nova_Bridge_Suite_Posting_Connection::authoring( static function () use ( $key ) { return self::import_halo_local( $key ); } );
+    public static function import_halo( string $key, bool $refresh = false ) {
+        return Nova_Bridge_Suite_Posting_Connection::authoring( static function () use ( $key, $refresh ) { return self::import_halo_local( $key, $refresh ); } );
     }
 
-    private static function import_halo_local( string $key ) {
+    private static function import_halo_local( string $key, bool $refresh ) {
         if ( ! current_user_can( 'manage_options' ) || self::receives_shared_layouts() ) { return self::error( 'forbidden', 'This installation cannot manage local layouts.', 403 ); }
         $entries = Nova_WordPress_Halo_Manifest::read();
         if ( is_wp_error( $entries ) ) { return $entries; }
@@ -603,7 +603,20 @@ final class Nova_Bridge_Suite_Layout_Recipes {
         $hash = hash( 'sha256', 'halo/v1|' . get_stylesheet() . '|' . $key );
         $id = substr( $hash, 0, 8 ) . '-' . substr( $hash, 8, 4 ) . '-5' . substr( $hash, 13, 3 ) . '-a' . substr( $hash, 17, 3 ) . '-' . substr( $hash, 20, 12 );
         $existing = self::record( $id );
-        if ( ! is_wp_error( $existing ) ) { return $existing; }
+        $revision = 0;
+        $digest = hash( 'sha256', Nova_Bridge_Suite_Recipe_Engine::json( $entry ) );
+        if ( ! is_wp_error( $existing ) ) {
+            if ( ! $refresh ) { return $existing; }
+            $revision = $existing['revision'];
+            $baseline = $existing['halo_manifest'] ?? [];
+            // Only imports stamp the immutable revision. Manual saves inherit the previous stamp.
+            if ( ( $baseline['import_revision'] ?? null ) !== $revision || empty( $baseline['manifest_digest'] ) ) {
+                return $existing + [ 'refresh_skipped' => true ];
+            }
+            if ( $baseline['manifest_digest'] === $digest ) { return $existing; }
+        } elseif ( 404 !== ( $existing->get_error_data()['status'] ?? null ) ) {
+            return $existing;
+        }
         $example = Nova_WordPress_Halo_Manifest::example( $entry );
         if ( is_wp_error( $example ) ) { return $example; }
         $resource_id = 'post_type:' . $entry['post_type'];
@@ -654,11 +667,15 @@ final class Nova_Bridge_Suite_Layout_Recipes {
         $request->set_header( 'Content-Type', 'application/json' );
         $request->set_body( wp_json_encode( [
             'id' => $id, 'resource_id' => $resource_id, 'label' => 'HALO ' . $entry['nova_type'] . ' ' . $entry['route'],
-            'expected_revision' => 0, 'expected_default' => $default, 'posting_page_type' => $entry['nova_type'],
+            'expected_revision' => $revision, 'expected_default' => $default, 'posting_page_type' => $entry['nova_type'],
             'seal' => $design['seal'], 'source_reference' => $design['source_reference'], 'source_receipt' => $design['source_receipt'],
             'content' => $content, 'recipe' => $recipe,
         ] ) );
-        return self::save_local( $request, null === $default, [ 'theme' => get_stylesheet(), 'destination' => $key, 'route' => $declared ] );
+        $set_default = $revision ? ( $default['id'] ?? null ) === $id && ( $default['revision'] ?? null ) === $revision : null === $default;
+        return self::save_local( $request, $set_default, [
+            'theme' => get_stylesheet(), 'destination' => $key, 'route' => $declared,
+            'import_revision' => $revision + 1, 'manifest_digest' => $digest,
+        ] );
     }
 
     /** Two NOVA types may use different theme templates on the same WordPress post type. */

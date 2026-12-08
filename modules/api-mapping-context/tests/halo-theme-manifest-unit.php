@@ -2,6 +2,8 @@
 /** Manifest validation and render-only probes without a WordPress database. */
 define( 'ABSPATH', __DIR__ );
 $directory = sys_get_temp_dir() . '/nova-halo-' . bin2hex( random_bytes( 8 ) );
+function get_option( $key, $default ) { return $GLOBALS['draft_option'] ?? $default; }
+require dirname( __DIR__, 2 ) . '/posting-service/includes/class-nova-bridge-suite-publication-policy.php';
 function get_stylesheet_directory() { return $GLOBALS['directory']; }
 function trailingslashit( $value ) { return rtrim( $value, '/' ) . '/'; }
 function home_url( $path ) { return 'https://example.test' . $path; }
@@ -18,6 +20,14 @@ try {
     $blog = [ 'nova_type' => 'informative', 'post_type' => 'post', 'template' => 'single.php', 'route' => '/blog/', 'example' => '/blog/example/', 'body' => [ 'rules' => 'Use chapters.' ], 'fields' => [ 'optional' => [ 'article_faq_questions' ] ] ];
     $knowledge = array_replace( $blog, [ 'route' => '/knowledge/', 'id' => 'knowledge' ] );
     expect_manifest( [ 'informative:/blog/', 'knowledge' ] === array_keys( read_fixture( [ $blog, $knowledge ] ) ), 'Multiple destinations have independent identities.' );
+    $delivery = [ 'url' => '/ordinary/', 'publication_status' => 'publish' ];
+    expect_manifest( 'draft' === Nova_Bridge_Suite_Publication_Policy::publication( $delivery, 'publish', 'draft' ), 'HALO protects existing drafts by default.' );
+    expect_manifest( 'draft' === Nova_Bridge_Suite_Publication_Policy::publication( [], 'publish', 'draft' ), 'A configured publish intent also respects existing drafts.' );
+    expect_manifest( 'publish' === Nova_Bridge_Suite_Publication_Policy::publication( $delivery, 'publish' ), 'New posts can still publish.' );
+    expect_manifest( 'unsupported' === Nova_Bridge_Suite_Publication_Policy::publication( [ 'publication_status' => null ], 'publish', 'draft' ), 'Malformed intent is still refused.' );
+    $GLOBALS['draft_option'] = '0';
+    expect_manifest( 'publish' === Nova_Bridge_Suite_Publication_Policy::publication( $delivery, 'publish', 'draft' ), 'The administrator can restore ordinary publication.' );
+    unset( $GLOBALS['draft_option'] );
     foreach ( [
         [ $blog, $blog ], [ array_replace( $blog, [ 'example' => '//external.test/' ] ) ],
         [ array_replace( $blog, [ 'template' => '../other.php' ] ) ],

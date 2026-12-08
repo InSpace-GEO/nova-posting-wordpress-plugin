@@ -3,10 +3,21 @@
 defined( 'ABSPATH' ) || exit;
 
 final class Nova_WordPress_Halo_Manifest {
+    public const KEEP_DRAFTS_OPTION = 'nova_halo_keep_drafts';
+
+    public static function protects_drafts(): bool {
+        if ( '0' === get_option( self::KEEP_DRAFTS_OPTION, '1' ) ) { return false; }
+        $entries = self::read();
+        return is_array( $entries ) && ! empty( $entries );
+    }
+
     /**
      * Save the active theme's HALO presets as editable local layouts.
      *
      * ## OPTIONS
+     *
+     * [--refresh]
+     * : Refresh changed presets whose last saved revision came from this importer.
      *
      * [--sync]
      * : Synchronize the saved revisions using the configured NOVA connection.
@@ -17,8 +28,12 @@ final class Nova_WordPress_Halo_Manifest {
         if ( is_wp_error( $entries ) ) { WP_CLI::error( $entries->get_error_message() ); }
         if ( ! $entries ) { WP_CLI::error( 'The active theme has no halo/nova.json.' ); }
         foreach ( array_keys( $entries ) as $key ) {
-            $saved = Nova_Bridge_Suite_Layout_Recipes::import_halo( $key );
+            $saved = Nova_Bridge_Suite_Layout_Recipes::import_halo( $key, isset( $options['refresh'] ) );
             if ( is_wp_error( $saved ) ) { WP_CLI::error( $key . ': ' . $saved->get_error_message() ); }
+            if ( ! empty( $saved['refresh_skipped'] ) ) {
+                WP_CLI::warning( $key . ': skipped a manually saved layout or one without an import baseline.' );
+                continue;
+            }
             WP_CLI::log( sprintf( '%s: local layout %s revision %d', $key, $saved['id'], $saved['revision'] ) );
             if ( isset( $options['sync'] ) ) {
                 $result = Nova_WordPress_Environment_Copy::sync_layout( $saved['id'], $saved['revision'] );
