@@ -1,5 +1,5 @@
 === NOVA WordPress Plugin ===
-Stable tag: 1.14.1
+Stable tag: 1.14.2
 Requires at least: 6.9
 Requires PHP: 8.0
 License: Proprietary
@@ -10,6 +10,9 @@ Map existing layouts and publish NOVA deliveries to WordPress. Includes optional
 Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge Suite before activating the new plugin. Open Settings > NOVA Settings to configure layouts, the connection and optional modules.
 
 == Changelog ==
+
+= 1.14.2 =
+* Capture Elementor Flexbox layouts, map supported widgets inside them, and retain the Flexbox when writing a draft.
 
 = 1.14.1 =
 * Fresh fixed-layout captures can map Classic Editor content and supported ACF fields together, including nested rows.
