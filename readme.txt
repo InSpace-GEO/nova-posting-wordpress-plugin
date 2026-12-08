@@ -1,5 +1,5 @@
 === NOVA WordPress Plugin ===
-Stable tag: 1.14.3
+Stable tag: 1.14.4
 Requires at least: 6.9
 Requires PHP: 8.0
 License: Proprietary
@@ -10,6 +10,10 @@ Map existing layouts and publish NOVA deliveries to WordPress. Includes optional
 Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge Suite before activating the new plugin. Open Settings > NOVA Settings to configure layouts, the connection and optional modules.
 
 == Changelog ==
+
+= 1.14.4 =
+* Map Atomic Heading titles and editorial fields inside Elementor HTML widgets on pages that use Atomic Grid, Div Block and Accordion layouts.
+* Mapped FAQ questions and answers also update uniquely matching FAQPage structured data in the same widget.
 
 = 1.14.3 =
 * Select and highlight Atomic Images and Atomic Paragraphs inside Elementor Flexboxes, map their content, and write the mapped image and paragraph to drafts.

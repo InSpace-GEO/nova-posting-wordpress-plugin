@@ -13,16 +13,22 @@ require_once __DIR__ . '/class-nova-bridge-suite-elementor-atomic.php';
 
 require_once dirname( __DIR__ ) . '/adapters/embedded-article.php';
 
+require_once __DIR__ . '/class-nova-bridge-suite-elementor-html-article.php';
+
 final class Nova_Bridge_Suite_Recipe_Elementor {
     public const VERSION = 'nova-elementor-prototype-adapter-v1';
-    private const NODE_TYPES = [ 'container', 'e-flexbox', 'section', 'column', 'widget' ];
+    private const ATOMIC_LAYOUTS = [ 'e-flexbox', 'e-grid', 'e-div-block', 'e-accordion', 'e-accordion-item', 'e-accordion-item-header', 'e-accordion-item-title', 'e-accordion-item-icon', 'e-accordion-item-content' ];
+    private const NODE_TYPES = [ ...self::ATOMIC_LAYOUTS, 'container', 'section', 'column', 'widget' ];
     private function error( string $message ): WP_Error { return Nova_Bridge_Suite_Recipe_Engine::error( 'elementor', $message ); }
     private function safe( callable $work ) { try { return $work(); } catch ( InvalidArgumentException $error ) { return $this->error( $error->getMessage() ); } catch ( Throwable $error ) { return $this->error( 'The complete native Elementor blueprint is unavailable.' ); } }
     private function walk( array $nodes, callable $visitor, array $path = [], int $depth = 0 ): void {
         if ( $depth > 32 || ! Nova_Bridge_Suite_Recipe_Engine::list_array( $nodes ) ) { Nova_Bridge_Suite_Recipe_Engine::fail( 'Elementor child arrays must remain ordered and bounded to 32 levels.' ); }
         foreach ( $nodes as $index => $node ) {
-            // Elementor omits empty settings when serializing an atomic Flexbox.
-            if ( 'e-flexbox' === ( $node['elType'] ?? null ) && ! array_key_exists( 'settings', $node ) ) { $node['settings'] = []; }
+            // Elementor omits empty settings when serializing an atomic layout element.
+            if ( in_array( $node['elType'] ?? null, self::ATOMIC_LAYOUTS, true ) && ! array_key_exists( 'settings', $node ) ) { $node['settings'] = []; }
+            if ( is_string( $node['elType'] ?? null ) && ! in_array( $node['elType'], self::NODE_TYPES, true ) ) {
+                Nova_Bridge_Suite_Recipe_Engine::fail( sprintf( 'Unsupported Elementor element type "%s" at %s.', sanitize_key( $node['elType'] ), $this->pointer( array_merge( $path, [ $index ] ) ) ) );
+            }
             if ( ! is_array( $node ) || ! is_string( $node['id'] ?? null ) || '' === $node['id'] || strlen( $node['id'] ) > 128 || ! in_array( $node['elType'] ?? '', self::NODE_TYPES, true ) || ! is_array( $node['settings'] ?? null ) || ( isset( $node['elements'] ) && ! is_array( $node['elements'] ) ) ) { Nova_Bridge_Suite_Recipe_Engine::fail( 'A complete native Elementor node has an identity, registered kind, settings and ordered children.' ); }
             $pointer = array_merge( $path, [ $index ] ); $visitor( $node, $pointer ); $this->walk( $node['elements'] ?? [], $visitor, array_merge( $pointer, [ 'elements' ] ), $depth + 1 );
         }
@@ -54,6 +60,14 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
     }
     public function validate_binding( array $native, array $binding ) {
         return $this->safe( function () use ( $native, $binding ) {
+            $article = Nova_Bridge_Suite_Elementor_HTML_Article::owner( $binding['target'] );
+            if ( $article ) {
+                $node = Nova_Bridge_Suite_Recipe_Engine::get( $native, $article );
+                foreach ( Nova_Bridge_Suite_Elementor_HTML_Article::fields( (array) $node, $article ) as $field ) {
+                    if ( $field['target'] === $binding['target'] && $field['format'] === $binding['format'] ) { return true; }
+                }
+                return $this->error( 'Choose a captured editorial field inside the HTML widget.' );
+            }
             $owner = Nova_Mapping_Embedded_Article::owner( $binding['target'] );
             if ( $owner ) {
                 $check = $this->validate_binding( $native, [ 'target' => $owner, 'format' => 'html' ] );
@@ -68,7 +82,7 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
                 if ( 'image_url' === $atomic['kind'] ) {
                     return 'url' === $binding['format'] ? true : $this->error( 'Choose a native image mapping for the Atomic Image source.' );
                 }
-                return in_array( $binding['format'], [ 'text', 'html' ], true ) ? true : $this->error( 'Choose text or rich text for the Atomic Paragraph.' );
+                return in_array( $binding['format'], [ 'text', 'html' ], true ) ? true : $this->error( 'Choose text or rich text for the atomic text field.' );
             }
             $value = Nova_Bridge_Suite_Recipe_Engine::get( $native, $binding['target'], $found );
             $cursor = $settings; $dynamic = false;
@@ -150,6 +164,13 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
     public function bind( array $native, array $binding, $value, array $context = [] ) {
         return $this->safe( function () use ( $native, $binding, $value, $context ) {
             $check = $this->validate_binding( $native, $binding ); if ( is_wp_error( $check ) ) { return $check; }
+            $article = Nova_Bridge_Suite_Elementor_HTML_Article::owner( $binding['target'] );
+            if ( $article ) {
+                $node = Nova_Bridge_Suite_Recipe_Engine::get( $native, $article );
+                $node['settings'][Nova_Mapping_Embedded_Article::pending_key()][basename( $binding['target'] )] = $value;
+                Nova_Bridge_Suite_Recipe_Engine::put( $native, $article, $node );
+                return $native;
+            }
             if ( Nova_Mapping_Embedded_Article::owner( $binding['target'] ) ) { return Nova_Mapping_Embedded_Article::bind( $native, $binding, $value ); }
             list( $node, $path ) = $this->node_for_target( $native, $binding['target'] );
             $media = Nova_Bridge_Suite_Elementor_Media_Controls::descriptor( $node, $path );
@@ -167,7 +188,7 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
             $resolved = $media ? ( $context['resolved_media'][$binding['target']] ?? null ) : null;
             if ( null !== $resolved && ( ! is_array( $resolved ) || ! is_int( $resolved['id'] ?? null ) || $resolved['id'] < 1 || ! is_string( $resolved['url'] ?? null ) || ! preg_match( '#^https?://#i', $resolved['url'] ) ) ) { return $this->error( 'Resolved native media requires a retained local image attachment and URL.' ); }
             if ( $value === Nova_Bridge_Suite_Recipe_Engine::get( $native, $binding['target'] ) && empty( $context['anchor_map'] ) && null === $resolved ) { return $native; }
-            if ( 'html' === $binding['format'] && ( 'heading' === ( $node['widgetType'] ?? '' ) || [ 'text' ] === $path || in_array( end( $path ), [ 'tab_title', 'item_title' ], true ) ) && preg_match( '/<(?:h[1-6]|p|div|section|article|main|ul|ol|li|table|details|blockquote|figure)\b/i', $value ) ) { return $this->error( 'Native heading/button/navigation titles accept inline HTML; put complete paragraphs in a rich-text body slot.' ); }
+            if ( 'html' === $binding['format'] && ( in_array( $node['widgetType'] ?? '', [ 'heading', 'e-heading' ], true ) || [ 'text' ] === $path || in_array( end( $path ), [ 'tab_title', 'item_title' ], true ) ) && preg_match( '/<(?:h[1-6]|p|div|section|article|main|ul|ol|li|table|details|blockquote|figure)\b/i', $value ) ) { return $this->error( 'Native heading/button/navigation titles accept inline HTML; put complete paragraphs in a rich-text body slot.' ); }
             $map_address = 'google_maps' === ( $node['widgetType'] ?? '' ) && [ 'address' ] === $path;
             if ( 'text' === $binding['format'] && [ 'image', 'alt' ] !== $path && ! $map_address ) { $value = htmlspecialchars( $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' ); }
             if ( 'html' === $binding['format'] ) { $value = $this->html_anchor_references( $value, $context['anchor_map'] ?? [] ); }
@@ -295,9 +316,10 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
         return $this->safe( function () use ( $blueprint, $seed, $context ) {
             $check = $this->validate_blueprint( $blueprint ); if ( is_wp_error( $check ) ) { return $check; }
             $this->walk( $blueprint['document'], function ( $node, $parts ) use ( &$blueprint ) {
-                if ( 'text-editor' !== ( $node['widgetType'] ?? '' ) || ! isset( $node['settings'][Nova_Mapping_Embedded_Article::pending_key()] ) ) { return; }
+                if ( ! in_array( $node['widgetType'] ?? '', [ 'text-editor', 'html' ], true ) || ! isset( $node['settings'][Nova_Mapping_Embedded_Article::pending_key()] ) ) { return; }
                 $settings = $node['settings'];
-                $settings['editor'] = Nova_Mapping_Embedded_Article::render( $settings['editor'], $settings[Nova_Mapping_Embedded_Article::pending_key()] );
+                if ( 'html' === $node['widgetType'] ) { $settings['html'] = Nova_Mapping_Gutenberg_HTML::render_editorial_fields( $settings['html'], $settings[Nova_Mapping_Embedded_Article::pending_key()] ); }
+                else { $settings['editor'] = Nova_Mapping_Embedded_Article::render( $settings['editor'], $settings[Nova_Mapping_Embedded_Article::pending_key()] ); }
                 unset( $settings[Nova_Mapping_Embedded_Article::pending_key()] );
                 Nova_Bridge_Suite_Recipe_Engine::put( $blueprint, '/document' . $this->pointer( $parts ) . '/settings', $settings );
             } );
@@ -325,6 +347,14 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
             $settings = $node['settings'] ?? []; $widget = $node['widgetType'] ?? ''; $anchor = isset( $settings['_element_id'] ) ? ' id="' . htmlspecialchars( $settings['_element_id'], ENT_QUOTES, 'UTF-8' ) . '"' : '';
             $atomic = Nova_Bridge_Suite_Elementor_Atomic::control( $node );
             if ( 'paragraph' === ( $atomic['kind'] ?? null ) ) { $part .= '<p>' . wp_kses_post( $atomic['value'] ) . '</p>'; }
+            elseif ( 'heading' === ( $atomic['kind'] ?? null ) ) {
+                $tag = $settings['tag']['value'] ?? 'h2';
+                if ( ! in_array( $tag, [ 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'span', 'div' ], true ) ) { $tag = 'h2'; }
+                $part .= '<' . $tag . '>' . wp_kses_post( $atomic['value'] ) . '</' . $tag . '>';
+            }
+            elseif ( 'html' === $widget && Nova_Bridge_Suite_Elementor_HTML_Article::fields( $node, '' ) ) {
+                $part .= wp_kses_post( preg_replace( '~<(script|style)\b[^>]*>.*?</\1>~is', '', $settings['html'] ) );
+            }
             elseif ( 'image_url' === ( $atomic['kind'] ?? null ) ) { $part .= '<img src="' . esc_url( $atomic['value'] ) . '" alt="">'; }
             elseif ( 'heading' === $widget ) { $tag = in_array( $settings['header_size'] ?? 'h2', [ 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p' ], true ) ? ( $settings['header_size'] ?? 'h2' ) : 'h2'; $part .= '<' . $tag . $anchor . '>' . wp_kses_post( $settings['title'] ?? '' ) . '</' . $tag . '>'; }
             elseif ( 'text-editor' === $widget ) { $part .= '<div' . $anchor . '>' . wp_kses_post( $settings['editor'] ?? '' ) . '</div>'; }
@@ -386,7 +416,7 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
                     $target = $base . $this->pointer( $path );
                     $image = 'image_url' === $atomic['kind'];
                     $field = [
-                        'target' => $target, 'label' => ( $image ? 'Atomic Image ' : 'Atomic Paragraph ' ) . $ordinals[$widget],
+                        'target' => $target, 'label' => ( $image ? 'Atomic Image ' : ( 'heading' === $atomic['kind'] ? 'Atomic Heading ' : 'Atomic Paragraph ' ) ) . $ordinals[$widget],
                         'kind' => $atomic['kind'], 'format' => $atomic['format'], 'allowed_formats' => $image ? [ 'url' ] : [ 'html', 'text' ],
                         'value' => $atomic['value'], 'writable' => true, 'native_node_id' => $node['id'], 'node_target' => $base,
                         'element_type' => $widget, 'control_path' => $path,
@@ -395,6 +425,7 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
                     if ( $image ) { $field['native_media'] = [ 'kind' => 'elementor_atomic', 'id_target' => $target ]; }
                     $fields[] = $field;
                 }
+                if ( 'html' === $widget ) { $fields = array_merge( $fields, Nova_Bridge_Suite_Elementor_HTML_Article::fields( $node, $base ) ); }
                 $media_controls = Nova_Bridge_Suite_Elementor_Media_Controls::inventory( $node );
                 $visit = function ( $value, array $parts ) use ( &$visit, $blueprint, $base, $label, $node, $widget, $media_controls, &$fields, &$ordinals ) {
                     // __dynamic__ and __globals__ are Elementor's internal maps of tags and global styles, not controls.
@@ -486,7 +517,7 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
         foreach ( $expected as $index => $node ) {
             $saved = $stored[$index] ?? null;
             if ( ! is_array( $node ) || ! is_array( $saved ) ) { continue; }
-            if ( 'e-flexbox' === ( $node['elType'] ?? '' ) && 'e-flexbox' === ( $saved['elType'] ?? '' ) ) {
+            if ( in_array( $node['elType'] ?? '', self::ATOMIC_LAYOUTS, true ) && $node['elType'] === ( $saved['elType'] ?? '' ) ) {
                 if ( [] === ( $node['settings'] ?? null ) && ! array_key_exists( 'settings', $saved ) ) {
                     unset( $expected[$index]['settings'] );
                 }
