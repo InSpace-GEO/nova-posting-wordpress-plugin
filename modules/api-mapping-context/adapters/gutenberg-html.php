@@ -64,6 +64,7 @@ final class Nova_Mapping_Gutenberg_HTML {
         if ( array_diff_key( $values, self::editorial_fields( $html ) ) ) {
             throw new InvalidArgumentException( 'Cannot locate the captured HTML article field.' );
         }
+        $source = $html;
         $spans = $plan['spans'];
         krsort( $spans, SORT_NUMERIC );
         foreach ( $spans as $start => $span ) {
@@ -71,6 +72,18 @@ final class Nova_Mapping_Gutenberg_HTML {
             $raw = substr( $html, $start, $span['length'] );
             $value = self::render_span( $raw, $span, $values, $plan['fields'] );
             $html = substr_replace( $html, $value, $start, $span['length'] );
+        }
+        if ( $html !== $source && ! empty( $plan['details'] ) && false !== stripos( $html, 'application/ld+json' ) ) {
+            require_once dirname( __DIR__ ) . '/includes/class-nova-bridge-suite-elementor-faq-schema.php';
+            $fragments = static function ( string $markup, array $projection ): array {
+                $rows = [];
+                foreach ( array_keys( $projection['details'] ?? [] ) as $path ) {
+                    [ $offset, $length ] = $projection['ranges'][$path];
+                    $rows[] = substr( $markup, $offset, $length );
+                }
+                return $rows;
+            };
+            $html = Nova_Bridge_Suite_Elementor_FAQ_Schema::sync( $html, $fragments( $source, $plan ), $fragments( $html, self::plan( $html, true, true ) ) );
         }
         return $html;
     }
