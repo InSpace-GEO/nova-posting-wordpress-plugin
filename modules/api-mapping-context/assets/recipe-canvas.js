@@ -319,6 +319,26 @@
 			}
 			return part ? { node: part, owner: [ 'button','link','background','image' ].includes( locator.part ) ? widget : part, range: textRange, precision: 'field' } : null;
 		}
+        if ( locator.strategy === 'elementor_article' ) {
+            if ( ! safeId.test( locator.node_id ) ) { return null; }
+            var page = unique( document, '[data-elementor-id="' + config.referenceId + '"]' );
+            var article = page && unique( page, '[data-id="' + locator.node_id + '"][data-widget_type="html.default"]' );
+            if ( ! article ) { return null; }
+            var matches = [], expected = normalizeText( locator.sample );
+            if ( ! expected ) { return null; }
+            if ( locator.rich ) {
+                matches = Array.from( article.querySelectorAll( 'p' ) ).filter( function ( p ) { return normalizeText( p.textContent ) === expected; } );
+            } else {
+                var walker = document.createTreeWalker( article, 4 ), textNode;
+                while ( ( textNode = walker.nextNode() ) ) {
+                    if ( ! textNode.parentElement.closest( 'script,style,form,template,noscript,textarea,iframe,code,pre,select' ) && normalizeText( textNode.nodeValue ) === expected ) { matches.push( textNode ); }
+                }
+            }
+            if ( matches.length !== 1 ) { return null; }
+            var hit = matches[0], element = hit.nodeType === 3 ? hit.parentElement : hit;
+            var textRange = document.createRange(); textRange.selectNodeContents( hit );
+            return { node: element, owner: element, range: textRange, precision: 'field', customHtml: true };
+        }
 		if ( locator.strategy === 'embedded_article' ) {
 			var roots = locator.node_id === 'post' ? contentRoots( document ) :
 				( safeId.test( locator.node_id ) ? document.querySelectorAll( '[data-id="' + locator.node_id + '"]' ) : [] );
@@ -387,9 +407,12 @@
         } else if ( strategy === 'elementor' ) {
 			if ( ! safeId.test( id ) ) { return null; }
 			var scope = unique( document, '[data-elementor-id="' + config.referenceId + '"]' ); if ( ! scope ) { return null; }
-			if ( locator.element_type === 'e-image' || locator.element_type === 'e-paragraph' ) {
+			if ( ['e-image', 'e-paragraph', 'e-heading'].includes( locator.element_type ) ) {
                 owner = unique( scope, '[data-interaction-id="' + id + '"]' );
                 if ( ! owner ) { return null; }
+                if ( locator.element_type === 'e-heading' && control === 'title.value' && owner.matches( 'h1,h2,h3,h4,h5,h6,p,span,div' ) ) {
+                    return { node: owner, owner: owner, precision: 'field' };
+                }
                 if ( locator.element_type === 'e-paragraph' && control === 'paragraph.value' && owner.matches( 'p,span' ) ) {
                     return { node: owner, owner: owner, precision: 'field' };
                 }

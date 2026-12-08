@@ -14,6 +14,12 @@ final class Nova_Bridge_Suite_Elementor_Atomic {
     public static function control( array $node ): ?array {
         if ( 'widget' !== ( $node['elType'] ?? null ) ) { return null; }
         $settings = $node['settings'] ?? [];
+        if ( 'e-heading' === ( $node['widgetType'] ?? null ) && ! isset( $settings['__dynamic__']['title'] ) ) {
+            $prop = $settings['title'] ?? null;
+            if ( self::literal( $prop, 'escaped-html' ) && is_string( $prop['value'] ) ) {
+                return [ 'path' => [ 'title', 'value' ], 'kind' => 'heading', 'format' => 'text', 'value' => $prop['value'] ];
+            }
+        }
         if ( 'e-paragraph' === ( $node['widgetType'] ?? null ) && ! isset( $settings['__dynamic__']['paragraph'] ) ) {
             $prop = $settings['paragraph'] ?? null;
             if ( self::literal( $prop, 'escaped-html' ) && is_string( $prop['value'] ) ) {
