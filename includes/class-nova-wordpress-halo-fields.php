@@ -93,8 +93,12 @@ final class Nova_WordPress_Halo_Fields {
             if ( $media_url && 'optional_second_image_id' === $field['name'] && preg_match( '#^https?://#i', $value ) ) {
                 return wp_http_validate_url( $value ) ? $value : new WP_Error( 'nova_halo_image', 'Use an accessible HTTP(S) image URL.' );
             }
-            $decoded = json_decode( $value, true );
-            if ( JSON_ERROR_NONE !== json_last_error() ) { return new WP_Error( 'nova_halo_value', 'Supply valid JSON for ' . $field['name'] . '.' ); }
+            $decoded = json_decode( self::strip_fence( $value ), true );
+            if ( JSON_ERROR_NONE !== json_last_error() ) {
+                // NOVA's writer may answer a list field with rich text. Read that list instead of dropping the delivery.
+                $decoded = 'array' === $field['type'] ? self::list_from_html( $value, $field['schema'] ) : null;
+                if ( null === $decoded ) { return new WP_Error( 'nova_halo_value', 'Supply valid JSON for ' . $field['name'] . '.' ); }
+            }
             $value = $decoded;
         }
         $valid = rest_validate_value_from_schema( $value, $field['schema'], $field['name'] );
@@ -103,6 +107,143 @@ final class Nova_WordPress_Halo_Fields {
             return new WP_Error( 'nova_halo_image', 'Choose an accessible image attachment.' );
         }
         return rest_sanitize_value_from_schema( $value, $field['schema'] );
+    }
+
+    /** A JSON answer wrapped in a Markdown code fence is still that JSON answer. */
+    private static function strip_fence( string $value ): string {
+        return preg_match( '/^\s*```[a-z]*\s*\n(.*)\n\s*```\s*$/is', $value, $match ) ? $match[1] : $value;
+    }
+
+    /**
+     * Rebuild a HALO list from rich text, guided by the item schema: steps (title, text) from list items,
+     * FAQs (question, answer) from headings or definition lists, links (label, url) from anchors.
+     * Returns null when the text holds no such structure, so plain prose is still rejected.
+     */
+    public static function list_from_html( string $html, array $schema ): ?array {
+        $props = $schema['items']['properties'] ?? [];
+        if ( ! is_array( $props ) || ! class_exists( 'DOMDocument' ) || ! preg_match( '/<[a-z][^>]*>/i', $html ) ) { return null; }
+        $doc = new DOMDocument();
+        $previous = libxml_use_internal_errors( true );
+        $loaded = $doc->loadHTML( '<?xml encoding="UTF-8"><body>' . $html . '</body>', LIBXML_NONET | LIBXML_NOBLANKS );
+        libxml_clear_errors(); libxml_use_internal_errors( $previous );
+        $body = $loaded ? $doc->getElementsByTagName( 'body' )->item( 0 ) : null;
+        if ( ! $body ) { return null; }
+        if ( isset( $props['title'], $props['text'] ) ) { $items = self::steps_from_dom( $doc, $props ); }
+        elseif ( isset( $props['question'], $props['answer'] ) ) { $items = self::faqs_from_dom( $doc, $body, $props ); }
+        elseif ( isset( $props['label'], $props['url'] ) ) { $items = self::links_from_dom( $doc, $props ); }
+        else { return null; }
+        $items = array_slice( $items, 0, (int) ( $schema['maxItems'] ?? count( $items ) ) );
+        return $items ?: null;
+    }
+
+    private static function steps_from_dom( DOMDocument $doc, array $props ): array {
+        $steps = [];
+        foreach ( $doc->getElementsByTagName( 'li' ) as $li ) {
+            if ( $li->parentNode && 'li' === self::ancestor_li( $li ) ) { continue; } // Nested lists stay inside their step.
+            $title = '';
+            $first = $li->firstChild;
+            while ( $first && XML_TEXT_NODE === $first->nodeType && '' === trim( $first->textContent ) ) { $first = $first->nextSibling; }
+            if ( $first instanceof DOMElement && in_array( strtolower( $first->tagName ), [ 'strong', 'b' ], true ) ) {
+                $title = trim( rtrim( trim( $first->textContent ), ':' ) );
+                $li->removeChild( $first );
+                $text = self::inner_html( $doc, $li );
+                $text = (string) preg_replace( '/^\s*:\s*/u', '', $text );
+            } else {
+                $text = self::inner_html( $doc, $li );
+                $plain = trim( self::plain( $li->textContent ) );
+                if ( preg_match( '/^([^:.!?]{1,80}):\s+\S/u', $plain, $match ) && str_word_count( $match[1] ) <= 8 && 1 === preg_match( '/^\s*' . preg_quote( $match[1], '/' ) . '\s*:/u', strip_tags( $text ) ) ) {
+                    $title = trim( $match[1] );
+                    $text = (string) preg_replace( '/^\s*' . preg_quote( $match[1], '/' ) . '\s*:\s*/u', '', $text, 1 );
+                } else {
+                    $title = self::lead( $plain, (int) ( $props['title']['maxLength'] ?? 120 ) );
+                }
+            }
+            $text = trim( $text );
+            if ( '' === $title || '' === trim( strip_tags( $text ) ) ) { continue; }
+            $steps[] = [ 'title' => self::clip( self::capital( $title ), (int) ( $props['title']['maxLength'] ?? 120 ) ), 'text' => self::capital( $text ) ];
+        }
+        return $steps;
+    }
+
+    private static function faqs_from_dom( DOMDocument $doc, DOMElement $body, array $props ): array {
+        $faqs = [];
+        foreach ( $doc->getElementsByTagName( 'dt' ) as $dt ) {
+            $dd = $dt->nextSibling; while ( $dd && ! ( $dd instanceof DOMElement ) ) { $dd = $dd->nextSibling; }
+            if ( $dd instanceof DOMElement && 'dd' === strtolower( $dd->tagName ) ) { $faqs[] = [ trim( self::plain( $dt->textContent ) ), self::inner_html( $doc, $dd ) ]; }
+        }
+        if ( ! $faqs ) {
+            $question = null; $answer = '';
+            foreach ( iterator_to_array( $body->childNodes ) as $node ) {
+                $is_question = $node instanceof DOMElement && ( preg_match( '/^h[1-6]$/i', $node->tagName )
+                    || ( 'p' === strtolower( $node->tagName ) && 1 === $node->childNodes->length && $node->firstChild instanceof DOMElement && in_array( strtolower( $node->firstChild->tagName ), [ 'strong', 'b' ], true ) && str_ends_with( trim( $node->textContent ), '?' ) ) );
+                if ( $is_question ) {
+                    if ( null !== $question ) { $faqs[] = [ $question, $answer ]; }
+                    $question = trim( self::plain( $node->textContent ) ); $answer = '';
+                } elseif ( null !== $question ) {
+                    $answer .= $doc->saveHTML( $node );
+                }
+            }
+            if ( null !== $question ) { $faqs[] = [ $question, $answer ]; }
+        }
+        $items = [];
+        foreach ( $faqs as [ $question, $answer ] ) {
+            $answer = trim( $answer );
+            // A section heading followed directly by the first question has no answer of its own.
+            if ( '' === $question || '' === trim( strip_tags( $answer ) ) ) { continue; }
+            $items[] = [ 'question' => self::clip( $question, (int) ( $props['question']['maxLength'] ?? 500 ) ), 'answer' => $answer ];
+        }
+        return $items;
+    }
+
+    private static function links_from_dom( DOMDocument $doc, array $props ): array {
+        $links = []; $seen = [];
+        foreach ( $doc->getElementsByTagName( 'a' ) as $anchor ) {
+            $url = trim( $anchor->getAttribute( 'href' ) );
+            $label = trim( self::plain( $anchor->textContent ) );
+            if ( '' === $label || ! preg_match( '#^https?://#i', $url ) || isset( $seen[$url] ) ) { continue; }
+            $seen[$url] = true;
+            $link = [ 'label' => self::clip( self::capital( $label ), (int) ( $props['label']['maxLength'] ?? 180 ) ), 'url' => $url ];
+            if ( isset( $props['style']['enum'] ) ) { $link['style'] = 1 === count( $links ) && in_array( 'secondary', $props['style']['enum'], true ) ? 'secondary' : ( $props['style']['default'] ?? $props['style']['enum'][0] ); }
+            $links[] = $link;
+        }
+        return $links;
+    }
+
+    private static function ancestor_li( DOMNode $node ): string {
+        for ( $parent = $node->parentNode; $parent; $parent = $parent->parentNode ) {
+            if ( $parent instanceof DOMElement && 'li' === strtolower( $parent->tagName ) ) { return 'li'; }
+        }
+        return '';
+    }
+
+    private static function inner_html( DOMDocument $doc, DOMNode $node ): string {
+        $html = '';
+        foreach ( $node->childNodes as $child ) { $html .= $doc->saveHTML( $child ); }
+        return trim( $html );
+    }
+
+    private static function plain( string $text ): string {
+        return (string) preg_replace( '/\s+/u', ' ', html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+    }
+
+    /** A short step name from a sentence: its first clause, cut on a word boundary. */
+    private static function lead( string $text, int $max ): string {
+        $text = trim( $text );
+        $clause = preg_split( '/(?<=[.!?;])\s|,\s|\s[-–—]\s/u', $text, 2 )[0] ?? $text;
+        return self::clip( rtrim( trim( $clause ), '.!?;:,' ), min( $max, 80 ) );
+    }
+
+    /** "Kennismaking: we bespreken…" reads as a sentence once the name moves to the title. */
+    private static function capital( string $text ): string {
+        return (string) preg_replace_callback( '/^(\s*)(\p{Ll})/u', static fn( $m ) => $m[1] . mb_strtoupper( $m[2] ), $text, 1 );
+    }
+
+    private static function clip( string $text, int $max ): string {
+        $text = trim( $text );
+        if ( $max < 1 || mb_strlen( $text ) <= $max ) { return $text; }
+        $cut = mb_substr( $text, 0, $max - 1 );
+        $space = mb_strrpos( $cut, ' ' );
+        return rtrim( false !== $space && $space > $max / 2 ? mb_substr( $cut, 0, $space ) : $cut, ' ,;:' ) . '…';
     }
 
     public static function normalize( $value, array $field, string $type ) {
