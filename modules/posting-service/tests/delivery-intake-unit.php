@@ -25,6 +25,7 @@ function is_user_logged_in() { return $GLOBALS['logged_in']; }
 function wp_verify_nonce( $nonce, $action ) { return 'valid-fixture-nonce' === $nonce && 'wp_rest' === $action; }
 function get_option( $name, $default = false ) { return $GLOBALS['options'][$name] ?? $default; }
 function update_option( $name, $value, $autoload = null ) { $GLOBALS['options'][$name] = $value; return true; }
+function wp_cache_delete( $key, $group ) { return true; }
 function delete_option( $name ) { unset( $GLOBALS['options'][$name] ); }
 function wp_next_scheduled( $hook ) { return $GLOBALS['cron'][$hook] ?? false; }
 function wp_clear_scheduled_hook( $hook ) { unset( $GLOBALS['cron'][$hook] ); ++$GLOBALS['cleared']; }

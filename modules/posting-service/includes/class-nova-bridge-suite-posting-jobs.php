@@ -2,6 +2,7 @@
 /** Durable, private delivery journal. Unfinished work is never removed by retention. */
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 require_once __DIR__ . '/class-nova-bridge-suite-native-lock.php';
+require_once __DIR__ . '/class-nova-bridge-suite-option-journal.php';
 
 class Nova_Bridge_Suite_Posting_Jobs {
     public const PROTOCOL = 'nova.delivery-snapshot/v1';
@@ -13,11 +14,18 @@ class Nova_Bridge_Suite_Posting_Jobs {
     private $table;
     private $discovery_table;
 
+    private $options;
+    private $job_rows;
+    private $discovery_rows;
+
     public function __construct( $database = null ) {
         global $wpdb;
         $this->db = $database ?: $wpdb;
         $this->table = $this->db->prefix . 'nova_posting_jobs';
         $this->discovery_table = $this->db->prefix . 'nova_posting_discovery';
+        $this->options = isset( $this->db->options ) && Nova_Bridge_Suite_Option_Journal::active() ? new Nova_Bridge_Suite_Option_Journal( $this->db ) : null;
+        $this->job_rows = $this->options ? $this->options->jobs() : $this->table;
+        $this->discovery_rows = $this->options ? $this->options->discovery() : $this->discovery_table;
     }
 
     public function install() {
@@ -69,11 +77,23 @@ class Nova_Bridge_Suite_Posting_Jobs {
     public static function has_unfinished_for_site( string $site_id ) {
         if ( '' === $site_id ) { return false; }
         $store = new self();
-        $exists = $store->db->get_var( $store->db->prepare( 'SHOW TABLES LIKE %s', $store->db->esc_like( $store->table ) ) );
-        if ( ! empty( $store->db->last_error ) ) { return $store->error(); }
-        if ( null === $exists ) { return false; }
-        $count = $store->db->get_var( $store->db->prepare( "SELECT COUNT(*) FROM {$store->table} WHERE site_id=%s AND state<>'complete'", $site_id ) );
+        $exists = $store->storage_exists();
+        if ( true !== $exists ) { return $exists; }
+        $count = $store->db->get_var( $store->db->prepare( "SELECT COUNT(*) FROM {$store->job_rows} WHERE site_id=%s AND state<>'complete'", $site_id ) );
         return null === $count || ! empty( $store->db->last_error ) ? $store->error() : (int) $count > 0;
+    }
+
+    /** Both stores apply the same conditional state transition in one SQL UPDATE. */
+    private function update_job( array $changes, string $where, ...$args ) {
+        $columns = Nova_Bridge_Suite_Option_Journal::columns( null !== $this->options );
+        if ( $this->options ) {
+            $sql = $this->options->update_sql( $changes, $where );
+        } else {
+            $assignments = [];
+            foreach ( $changes as $field => $expression ) { $assignments[] = "$field=$expression"; }
+            $sql = "UPDATE {$this->table} SET " . implode( ',', $assignments ) . " WHERE $where";
+        }
+        return $this->db->query( $this->db->prepare( strtr( $sql, $columns ), ...$args ) );
     }
 
     private function error( string $code = 'storage' ): WP_Error {
@@ -109,7 +129,7 @@ class Nova_Bridge_Suite_Posting_Jobs {
         $lock = $this->lock( 'admission' );
         if ( is_wp_error( $lock ) ) { return $lock; }
         try {
-            $existing = $this->db->get_row( $this->db->prepare( "SELECT * FROM {$this->table} WHERE identity = %s", $identity ), ARRAY_A );
+            $existing = $this->db->get_row( $this->db->prepare( "SELECT * FROM {$this->job_rows} WHERE identity = %s", $identity ), ARRAY_A );
             if ( ! empty( $this->db->last_error ) ) { return $this->error(); }
             if ( $existing ) {
                 $job = $this->decode( $existing );
@@ -121,7 +141,11 @@ class Nova_Bridge_Suite_Posting_Jobs {
                 $unified_observation = self::legacy_destination_observation( $retained, $item );
                 if ( ! empty( $job['identity_conflict'] ) || ( ! self::same_value( $retained, $item ) && ! $unified_observation ) ) {
                     // Never replace retained evidence. A current owner loses its next journal CAS.
-                    $changed = $this->db->query( $this->db->prepare( "UPDATE {$this->table} SET identity_conflict=1,state='blocked',lease_until=0,last_error='discovery_identity_conflict',updated_at=%d WHERE id=%d", time(), $job['id'] ) );
+                    $changed = $this->update_job(
+                        [ 'identity_conflict' => '1', 'state' => "'blocked'", 'lease_until' => '0', 'last_error' => "'discovery_identity_conflict'", 'updated_at' => '%d' ],
+                        '@id=%d',
+                        time(), $job['id']
+                    );
                     if ( false === $changed ) { return $this->error(); }
                     return new WP_Error( 'nova_posting_discovery_identity_conflict', 'Discovery disagrees with the retained exact snapshot identity. Reconciliation is required.', [ 'status' => 409 ] );
                 }
@@ -132,7 +156,11 @@ class Nova_Bridge_Suite_Posting_Jobs {
                     // only their idle attempt check; never supersede a worker or another failure.
                     if ( 'attempt_check' === $job['phase'] && 0 === $job['lease_until'] &&
                         ( 'ready' === $job['state'] || ( 'blocked' === $job['state'] && 'remote_identity_conflict' === $job['last_error'] ) ) ) {
-                        $changed = $this->db->query( $this->db->prepare( "UPDATE {$this->table} SET state='complete',phase='committed',next_attempt=0,last_error='',updated_at=%d,journal_revision=journal_revision+1 WHERE id=%d AND protocol=%s AND identity_conflict=0 AND state=%s AND phase='attempt_check' AND last_error=%s AND lease_until=0", time(), $job['id'], self::PROTOCOL, $job['state'], $job['last_error'] ) );
+                        $changed = $this->update_job(
+                            [ 'state' => "'complete'", 'phase' => "'committed'", 'next_attempt' => '0', 'last_error' => "''", 'updated_at' => '%d', 'journal_revision' => '@journal_revision+1' ],
+                            "@id=%d AND @protocol=%s AND @identity_conflict=0 AND @state=%s AND @phase='attempt_check' AND @last_error=%s AND @lease_until=0",
+                            time(), $job['id'], self::PROTOCOL, $job['state'], $job['last_error']
+                        );
                         if ( false === $changed ) { return $this->error(); }
                         if ( 1 === $changed ) { $job['state'] = 'complete'; $job['phase'] = 'committed'; $job['next_attempt'] = 0; $job['last_error'] = ''; }
                         return $job;
@@ -154,7 +182,11 @@ class Nova_Bridge_Suite_Posting_Jobs {
                     unset( $job['payload']['pending_discovery_checkpoint'] );
                     $json = wp_json_encode( $job['payload'], JSON_UNESCAPED_SLASHES );
                     if ( ! is_string( $json ) || strlen( $json ) > self::MAX_PAYLOAD_BYTES ) { return $this->error( 'journal_size' ); }
-                    $changed = $this->db->query( $this->db->prepare( "UPDATE {$this->table} SET state='ready',phase='attempt_check',payload=%s,next_attempt=0,attempts=0,last_error='',updated_at=%d WHERE id=%d AND state='complete' AND identity_conflict=0", $json, time(), $job['id'] ) );
+                    $changed = $this->update_job(
+                        [ 'state' => "'ready'", 'phase' => "'attempt_check'", 'payload' => '%s', 'next_attempt' => '0', 'attempts' => '0', 'last_error' => "''", 'updated_at' => '%d' ],
+                        "@id=%d AND @state='complete' AND @identity_conflict=0",
+                        $json, time(), $job['id']
+                    );
                     if ( false === $changed ) { return $this->error(); }
                     if ( 1 === $changed ) { $job['state'] = 'ready'; $job['phase'] = 'attempt_check'; $job['attempts'] = 0; }
                 } elseif ( $new_checkpoint && in_array( $job['state'], [ 'blocked', 'ready' ], true ) && 0 === $job['lease_until'] ) {
@@ -163,7 +195,11 @@ class Nova_Bridge_Suite_Posting_Jobs {
                     $job['payload']['pending_discovery_checkpoint'] = $checkpoint;
                     $json = wp_json_encode( $job['payload'], JSON_UNESCAPED_SLASHES );
                     if ( ! is_string( $json ) || strlen( $json ) > self::MAX_PAYLOAD_BYTES ) { return $this->error( 'journal_size' ); }
-                    $changed = $this->db->query( $this->db->prepare( "UPDATE {$this->table} SET state='ready',payload=%s,next_attempt=0,attempts=0,last_error='',updated_at=%d,journal_revision=journal_revision+1 WHERE id=%d AND protocol=%s AND identity_conflict=0 AND state=%s AND lease_until=0", $json, time(), $job['id'], self::PROTOCOL, $job['state'] ) );
+                    $changed = $this->update_job(
+                        [ 'state' => "'ready'", 'payload' => '%s', 'next_attempt' => '0', 'attempts' => '0', 'last_error' => "''", 'updated_at' => '%d', 'journal_revision' => '@journal_revision+1' ],
+                        '@id=%d AND @protocol=%s AND @identity_conflict=0 AND @state=%s AND @lease_until=0',
+                        $json, time(), $job['id'], self::PROTOCOL, $job['state']
+                    );
                     if ( false === $changed ) { return $this->error(); }
                     if ( 1 === $changed ) { $job['state'] = 'ready'; $job['next_attempt'] = 0; $job['attempts'] = 0; $job['last_error'] = ''; }
                 } elseif ( $new_checkpoint ) {
@@ -172,25 +208,37 @@ class Nova_Bridge_Suite_Posting_Jobs {
                     $job['payload']['pending_discovery_checkpoint'] = $checkpoint;
                     $json = wp_json_encode( $job['payload'], JSON_UNESCAPED_SLASHES );
                     if ( ! is_string( $json ) || strlen( $json ) > self::MAX_PAYLOAD_BYTES ) { return $this->error( 'journal_size' ); }
-                    $changed = $this->db->query( $this->db->prepare( "UPDATE {$this->table} SET payload=%s,updated_at=%d WHERE id=%d AND identity_conflict=0 AND state<>'complete'", $json, time(), $job['id'] ) );
+                    $changed = $this->update_job(
+                        [ 'payload' => '%s', 'updated_at' => '%d' ],
+                        "@id=%d AND @identity_conflict=0 AND @state<>'complete'",
+                        $json, time(), $job['id']
+                    );
                     if ( false === $changed ) { return $this->error(); }
                 }
                 return $job;
             }
-            $count = $this->db->get_var( "SELECT COUNT(*) FROM {$this->table}" );
+            $count = $this->db->get_var( "SELECT COUNT(*) FROM {$this->job_rows}" );
             if ( null === $count ) { return $this->error(); }
             if ( (int) $count >= self::MAX_ROWS ) { return $this->error( 'queue_full' ); }
             $now = time();
             $operation_id = strtolower( wp_generate_uuid4() );
             $payload = wp_json_encode( [ 'protocol' => self::PROTOCOL, 'discovery' => $item, 'business_result_id' => $operation_id, 'discovery_checkpoint' => $checkpoint ], JSON_UNESCAPED_SLASHES );
             if ( ! is_string( $payload ) || strlen( $payload ) > self::MAX_PAYLOAD_BYTES ) { return $this->error( 'journal_size' ); }
-            $inserted = $this->db->query( $this->db->prepare(
-                "INSERT IGNORE INTO {$this->table} (identity,site_id,content_id,version,protocol,state,phase,operation_id,payload,created_at,updated_at) VALUES (%s,%s,%s,%d,%s,'ready','accepted',%s,%s,%d,%d)",
-                // Existing columns retain their layout: content_id now stores the delivery UUID.
-                $identity, $site_id, $item['id'], 1, self::PROTOCOL, $operation_id, $payload, $now, $now
-            ) );
+            if ( $this->options ) {
+                $inserted = $this->options->insert_job( [
+                    'identity' => $identity, 'site_id' => $site_id, 'content_id' => $item['id'], 'version' => 1,
+                    'protocol' => self::PROTOCOL, 'state' => 'ready', 'phase' => 'accepted', 'operation_id' => $operation_id,
+                    'payload' => $payload, 'created_at' => $now, 'updated_at' => $now,
+                ] );
+            } else {
+                $inserted = $this->db->query( $this->db->prepare(
+                    "INSERT IGNORE INTO {$this->table} (identity,site_id,content_id,version,protocol,state,phase,operation_id,payload,created_at,updated_at) VALUES (%s,%s,%s,%d,%s,'ready','accepted',%s,%s,%d,%d)",
+                    // Existing columns retain their layout: content_id now stores the delivery UUID.
+                    $identity, $site_id, $item['id'], 1, self::PROTOCOL, $operation_id, $payload, $now, $now
+                ) );
+            }
             if ( false === $inserted ) { return $this->error(); }
-            $row = $this->db->get_row( $this->db->prepare( "SELECT * FROM {$this->table} WHERE identity = %s", $identity ), ARRAY_A );
+            $row = $this->db->get_row( $this->db->prepare( "SELECT * FROM {$this->job_rows} WHERE identity = %s", $identity ), ARRAY_A );
             return $row ? $this->decode( $row ) : $this->error();
         } finally { $this->unlock( 'admission' ); }
     }
@@ -240,7 +288,7 @@ class Nova_Bridge_Suite_Posting_Jobs {
 
     /** Caller holds discovery:<site> lock. Wakes increment separately and cannot be overwritten. */
     public function discovery_state( string $site_id ) {
-        $row = $this->db->get_row( $this->db->prepare( "SELECT * FROM {$this->discovery_table} WHERE site_id=%s", $site_id ), ARRAY_A );
+        $row = $this->db->get_row( $this->db->prepare( "SELECT * FROM {$this->discovery_rows} WHERE site_id=%s", $site_id ), ARRAY_A );
         if ( ! empty( $this->db->last_error ) ) { return $this->error(); }
         $state = $row ? json_decode( $row['payload'], true ) : [];
         if ( ! is_array( $state ) ) { return $this->error( 'discovery_journal' ); }
@@ -253,13 +301,21 @@ class Nova_Bridge_Suite_Posting_Jobs {
         unset( $state['wake_sequence'] );
         $json = wp_json_encode( $state, JSON_UNESCAPED_SLASHES );
         if ( ! is_string( $json ) || strlen( $json ) > 65536 ) { return $this->error( 'discovery_journal' ); }
-        $saved = $this->db->query( $this->db->prepare( "INSERT INTO {$this->discovery_table} (site_id,wake_sequence,payload,updated_at) VALUES (%s,0,%s,%d) ON DUPLICATE KEY UPDATE payload=VALUES(payload),updated_at=VALUES(updated_at)", $site_id, $json, time() ) );
+        if ( $this->options ) {
+            $saved = $this->options->save_discovery( $site_id, $json );
+        } else {
+            $saved = $this->db->query( $this->db->prepare( "INSERT INTO {$this->discovery_table} (site_id,wake_sequence,payload,updated_at) VALUES (%s,0,%s,%d) ON DUPLICATE KEY UPDATE payload=VALUES(payload),updated_at=VALUES(updated_at)", $site_id, $json, time() ) );
+        }
         return false === $saved ? $this->error() : true;
     }
 
     public function request_discovery( string $site_id ) {
         if ( ! Nova_Bridge_Suite_Posting_Discovery::valid_site( $site_id ) ) { return $this->error( 'discovery_site' ); }
-        $saved = $this->db->query( $this->db->prepare( "INSERT INTO {$this->discovery_table} (site_id,wake_sequence,payload,updated_at) VALUES (%s,1,'{}',%d) ON DUPLICATE KEY UPDATE wake_sequence=wake_sequence+1,updated_at=VALUES(updated_at)", $site_id, time() ) );
+        if ( $this->options ) {
+            $saved = $this->options->save_discovery( $site_id, null );
+        } else {
+            $saved = $this->db->query( $this->db->prepare( "INSERT INTO {$this->discovery_table} (site_id,wake_sequence,payload,updated_at) VALUES (%s,1,'{}',%d) ON DUPLICATE KEY UPDATE wake_sequence=wake_sequence+1,updated_at=VALUES(updated_at)", $site_id, time() ) );
+        }
         return false === $saved ? $this->error() : true;
     }
 
@@ -268,13 +324,17 @@ class Nova_Bridge_Suite_Posting_Jobs {
         $now = time();
         $phase_filter = $paused ? " AND phase IN ('applying','committed','event_pending')" : '';
         // Rechecking historical V3 results must not consume the worker budget before new deliveries or pending receipts.
-        $id = $this->db->get_var( $this->db->prepare( "SELECT id FROM {$this->table} WHERE site_id = %s AND protocol=%s AND identity_conflict=0 AND state IN ('ready','running') AND next_attempt <= %d AND lease_until < %d{$phase_filter} ORDER BY CASE WHEN phase='attempt_check' THEN 1 ELSE 0 END,id LIMIT 1", $site_id, self::PROTOCOL, $now, $now ) );
+        $id = $this->db->get_var( $this->db->prepare( "SELECT id FROM {$this->job_rows} WHERE site_id = %s AND protocol=%s AND identity_conflict=0 AND state IN ('ready','running') AND next_attempt <= %d AND lease_until < %d{$phase_filter} ORDER BY CASE WHEN phase='attempt_check' THEN 1 ELSE 0 END,id LIMIT 1", $site_id, self::PROTOCOL, $now, $now ) );
         if ( ! $id ) { return ! empty( $this->db->last_error ) ? $this->error() : null; }
         $token = wp_generate_uuid4();
-        $changed = $this->db->query( $this->db->prepare( "UPDATE {$this->table} SET state='running',lease_token=%s,lease_until=%d,attempts=attempts+1,updated_at=%d WHERE id=%d AND protocol=%s AND identity_conflict=0 AND state IN ('ready','running') AND lease_until < %d", $token, $now + self::LEASE_SECONDS, $now, $id, self::PROTOCOL, $now ) );
+        $changed = $this->update_job(
+            [ 'state' => "'running'", 'lease_token' => '%s', 'lease_until' => '%d', 'attempts' => '@attempts+1', 'updated_at' => '%d' ],
+            "@id=%d AND @protocol=%s AND @identity_conflict=0 AND @state IN ('ready','running') AND @lease_until < %d",
+            $token, $now + self::LEASE_SECONDS, $now, $id, self::PROTOCOL, $now
+        );
         if ( false === $changed ) { return $this->error(); }
         if ( 1 !== $changed ) { return null; }
-        return $this->decode( $this->db->get_row( $this->db->prepare( "SELECT * FROM {$this->table} WHERE id=%d AND lease_token=%s", $id, $token ), ARRAY_A ) );
+        return $this->decode( $this->db->get_row( $this->db->prepare( "SELECT * FROM {$this->job_rows} WHERE id=%d AND lease_token=%s", $id, $token ), ARRAY_A ) );
     }
 
     /** Every durable transition must still own its unexpired lease. */
@@ -282,7 +342,7 @@ class Nova_Bridge_Suite_Posting_Jobs {
     public function pending_work( string $site_id, bool $paused = false ) {
         $now = time();
         $phase_filter = $paused ? " AND phase IN ('applying','committed','event_pending')" : '';
-        $row = $this->db->get_row( $this->db->prepare( "SELECT COUNT(*) AS pending, SUM(CASE WHEN next_attempt <= %d AND lease_until < %d THEN 1 ELSE 0 END) AS due, MIN(GREATEST(next_attempt, lease_until + 1)) AS next_due FROM {$this->table} WHERE site_id = %s AND protocol=%s AND identity_conflict=0 AND state IN ('ready','running'){$phase_filter}", $now, $now, $site_id, self::PROTOCOL ), ARRAY_A );
+        $row = $this->db->get_row( $this->db->prepare( "SELECT COUNT(*) AS pending, SUM(CASE WHEN next_attempt <= %d AND lease_until < %d THEN 1 ELSE 0 END) AS due, MIN(GREATEST(next_attempt, lease_until + 1)) AS next_due FROM {$this->job_rows} WHERE site_id = %s AND protocol=%s AND identity_conflict=0 AND state IN ('ready','running'){$phase_filter}", $now, $now, $site_id, self::PROTOCOL ), ARRAY_A );
         if ( ! empty( $this->db->last_error ) || ! is_array( $row ) ) { return $this->error(); }
         $pending = (int) ( $row['pending'] ?? 0 );
         return [ 'pending' => $pending, 'due' => (int) ( $row['due'] ?? 0 ), 'next_due' => $pending ? (int) $row['next_due'] : null ];
@@ -303,7 +363,7 @@ class Nova_Bridge_Suite_Posting_Jobs {
         foreach ( [ 'protocol', 'business_result_id', 'discovery' ] as $key ) {
             if ( ! self::same_value( $next['payload'][ $key ] ?? null, $job['payload'][ $key ] ?? null ) ) { return $this->error( 'journal_identity' ); }
         }
-        $stored = $this->db->get_row( $this->db->prepare( "SELECT * FROM {$this->table} WHERE id=%d AND lease_token=%s", $job['id'], $job['lease_token'] ), ARRAY_A );
+        $stored = $this->db->get_row( $this->db->prepare( "SELECT * FROM {$this->job_rows} WHERE id=%d AND lease_token=%s", $job['id'], $job['lease_token'] ), ARRAY_A );
         if ( ! empty( $this->db->last_error ) ) { return $this->error(); }
         $stored = $this->decode( $stored );
         if ( is_wp_error( $stored ) ) { return $stored; }
@@ -327,10 +387,11 @@ class Nova_Bridge_Suite_Posting_Jobs {
         if ( ! in_array( $next['state'], [ 'ready', 'running', 'blocked', 'complete' ], true ) || ! in_array( $next['phase'], [ 'accepted', 'validated', 'received', 'planned', 'applying', 'committed', 'event_pending', 'attempt_check', 'superseded', 'skipped' ], true ) ) { return $this->error( 'journal_state' ); }
         $now = time();
         $lease = 'running' === $next['state'] ? $now + self::LEASE_SECONDS : 0;
-        $changed = $this->db->query( $this->db->prepare(
-            "UPDATE {$this->table} SET state=%s,phase=%s,target_id=%d,payload=%s,next_attempt=%d,last_error=%s,lease_until=%d,updated_at=%d,attempts=%d,journal_revision=journal_revision+1 WHERE id=%d AND identity_conflict=0 AND state='running' AND lease_token=%s AND lease_until >= %d",
+        $changed = $this->update_job(
+            [ 'state' => '%s', 'phase' => '%s', 'target_id' => '%d', 'payload' => '%s', 'next_attempt' => '%d', 'last_error' => '%s', 'lease_until' => '%d', 'updated_at' => '%d', 'attempts' => '%d', 'journal_revision' => '@journal_revision+1' ],
+            "@id=%d AND @identity_conflict=0 AND @state='running' AND @lease_token=%s AND @lease_until >= %d",
             $next['state'], $next['phase'], $next['target_id'], $payload, $next['next_attempt'], $next['last_error'], $lease, $now, $next['attempts'], $job['id'], $job['lease_token'], $now
-        ) );
+        );
         if ( 1 !== $changed ) { return $this->error( 'lease_lost' ); }
         $next['lease_until'] = $lease; $next['updated_at'] = $now;
         return $next;
@@ -355,16 +416,16 @@ class Nova_Bridge_Suite_Posting_Jobs {
 
     public function uncertain_target( array $job ) {
         if ( ( $job['payload']['native_writer'] ?? '' ) === 'static_recipe_v1' ) {
-            $id = $this->db->get_var( $this->db->prepare( "SELECT id FROM {$this->table} WHERE id<>%d AND site_id=%s AND phase='applying' AND (content_id=%s OR (JSON_UNQUOTE(JSON_EXTRACT(payload,'$.native_writer'))='static_recipe_v1' AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.plan.target.target_url'))=%s)) LIMIT 1", $job['id'], $job['site_id'], $job['content_id'], $job['payload']['plan']['target']['target_url'] ) );
+            $id = $this->db->get_var( $this->db->prepare( "SELECT id FROM {$this->job_rows} WHERE id<>%d AND site_id=%s AND phase='applying' AND (content_id=%s OR (JSON_UNQUOTE(JSON_EXTRACT(payload,'$.native_writer'))='static_recipe_v1' AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.plan.target.target_url'))=%s)) LIMIT 1", $job['id'], $job['site_id'], $job['content_id'], $job['payload']['plan']['target']['target_url'] ) );
             return ! empty( $this->db->last_error ) ? $this->error() : (bool) $id;
         }
-        $id = $this->db->get_var( $this->db->prepare( "SELECT id FROM {$this->table} WHERE id<>%d AND site_id=%s AND phase='applying' AND (content_id=%s OR (target_id>0 AND target_id=%d)) LIMIT 1", $job['id'], $job['site_id'], $job['content_id'], $job['target_id'] ) );
+        $id = $this->db->get_var( $this->db->prepare( "SELECT id FROM {$this->job_rows} WHERE id<>%d AND site_id=%s AND phase='applying' AND (content_id=%s OR (target_id>0 AND target_id=%d)) LIMIT 1", $job['id'], $job['site_id'], $job['content_id'], $job['target_id'] ) );
         return ! empty( $this->db->last_error ) ? $this->error() : (bool) $id;
     }
 
     /** Caller holds the common publication lock, across all versions for a URL. */
     public function predecessors( array $job, array $snapshot ) {
-        $rows = $this->db->get_results( $this->db->prepare( "SELECT * FROM {$this->table} WHERE id<>%d AND site_id=%s AND protocol=%s AND identity_conflict=0 AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.content.url_id'))=%s AND (state<>'complete' OR (phase='superseded' AND JSON_EXTRACT(payload,'$.retirement_reconciled') IS NULL)) ORDER BY id LIMIT 51", $job['id'], $job['site_id'], self::PROTOCOL, $snapshot['url_id'] ), ARRAY_A );
+        $rows = $this->db->get_results( $this->db->prepare( "SELECT * FROM {$this->job_rows} WHERE id<>%d AND site_id=%s AND protocol=%s AND identity_conflict=0 AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.content.url_id'))=%s AND (state<>'complete' OR (phase='superseded' AND JSON_EXTRACT(payload,'$.retirement_reconciled') IS NULL)) ORDER BY id LIMIT 51", $job['id'], $job['site_id'], self::PROTOCOL, $snapshot['url_id'] ), ARRAY_A );
         if ( ! is_array( $rows ) || ! empty( $this->db->last_error ) ) { return $this->error(); }
         if ( count( $rows ) > 50 ) { return $this->error( 'predecessor_limit' ); }
         $decoded = [];
@@ -379,13 +440,17 @@ class Nova_Bridge_Suite_Posting_Jobs {
         $payload['retirement_reconciled'] = $evidence;
         $json = wp_json_encode( $payload, JSON_UNESCAPED_SLASHES );
         if ( ! is_string( $json ) || strlen( $json ) > self::MAX_PAYLOAD_BYTES ) { return $this->error( 'journal_size' ); }
-        $changed = $this->db->query( $this->db->prepare( "UPDATE {$this->table} SET state='complete',phase='superseded',payload=%s,lease_token='',lease_until=0,next_attempt=0,last_error='delivery_superseded',updated_at=%d,journal_revision=journal_revision+1 WHERE id=%d AND site_id=%s AND protocol=%s AND identity_conflict=0 AND journal_revision=%d", $json, time(), $job['id'], $job['site_id'], self::PROTOCOL, (int) ( $job['journal_revision'] ?? 0 ) ) );
+        $changed = $this->update_job(
+            [ 'state' => "'complete'", 'phase' => "'superseded'", 'payload' => '%s', 'lease_token' => "''", 'lease_until' => '0', 'next_attempt' => '0', 'last_error' => "'delivery_superseded'", 'updated_at' => '%d', 'journal_revision' => '@journal_revision+1' ],
+            '@id=%d AND @site_id=%s AND @protocol=%s AND @identity_conflict=0 AND @journal_revision=%d',
+            $json, time(), $job['id'], $job['site_id'], self::PROTOCOL, (int) ( $job['journal_revision'] ?? 0 )
+        );
         return 1 === $changed ? true : $this->error( 'lease_lost' );
     }
 
     public function inspect_elementor( int $id, string $site_id ) {
         $row = $this->db->get_row( $this->db->prepare(
-            "SELECT operation_id, payload FROM {$this->table} WHERE id=%d AND site_id=%s AND protocol=%s AND state='blocked' AND phase='applying'",
+            "SELECT operation_id, payload FROM {$this->job_rows} WHERE id=%d AND site_id=%s AND protocol=%s AND state='blocked' AND phase='applying'",
             $id, $site_id, self::PROTOCOL
         ), ARRAY_A );
         $payload = json_decode( $row['payload'] ?? '', true );
@@ -397,14 +462,18 @@ class Nova_Bridge_Suite_Posting_Jobs {
     }
 
     public function resume( int $id, string $site_id ) {
-        $changed = $this->db->query( $this->db->prepare( "UPDATE {$this->table} SET state='ready',attempts=0,next_attempt=0,last_error='',updated_at=%d WHERE id=%d AND site_id=%s AND protocol=%s AND identity_conflict=0 AND state='blocked' AND lease_until=0", time(), $id, $site_id, self::PROTOCOL ) );
+        $changed = $this->update_job(
+            [ 'state' => "'ready'", 'attempts' => '0', 'next_attempt' => '0', 'last_error' => "''", 'updated_at' => '%d' ],
+            "@id=%d AND @site_id=%s AND @protocol=%s AND @identity_conflict=0 AND @state='blocked' AND @lease_until=0",
+            time(), $id, $site_id, self::PROTOCOL
+        );
         return 1 === $changed ? true : new WP_Error( 'nova_posting_resume_conflict', 'Only a blocked delivery for this installation can be resumed.', [ 'status' => 409 ] );
     }
 
     /** Called after a verified original commit or the waiter's source-readiness recheck. */
     public function wake_translation_dependents( array $original ) {
         if ( ! Nova_Bridge_Suite_Translation_Source::is_provider_original( $original ) ) { return 0; }
-        $rows = $this->db->get_results( $this->db->prepare( "SELECT * FROM {$this->table} WHERE site_id=%s AND protocol=%s AND identity_conflict=0 AND state='blocked' AND phase='received' AND last_error='nova_translation_source_pending' AND lease_until=0", $original['site_id'], self::PROTOCOL ), ARRAY_A );
+        $rows = $this->db->get_results( $this->db->prepare( "SELECT * FROM {$this->job_rows} WHERE site_id=%s AND protocol=%s AND identity_conflict=0 AND state='blocked' AND phase='received' AND last_error='nova_translation_source_pending' AND lease_until=0", $original['site_id'], self::PROTOCOL ), ARRAY_A );
         if ( ! is_array( $rows ) || ! empty( $this->db->last_error ) ) { return $this->error(); }
         $count = 0;
         foreach ( $rows as $row ) {
@@ -413,7 +482,11 @@ class Nova_Bridge_Suite_Posting_Jobs {
             $snapshot = $job['payload']['content'] ?? null;
             if ( ! is_array( $snapshot ) || isset( $job['payload']['plan'] ) || ( $job['payload']['native_writer'] ?? null ) !== 'dictionary_translation' ||
                 ! Nova_Bridge_Suite_Translation_Source::depends_on( $snapshot, $original ) ) { continue; }
-            $changed = $this->db->query( $this->db->prepare( "UPDATE {$this->table} SET state='ready',attempts=0,next_attempt=0,last_error='nova_translation_source_ready',updated_at=%d,journal_revision=journal_revision+1 WHERE id=%d AND site_id=%s AND protocol=%s AND identity_conflict=0 AND state='blocked' AND phase='received' AND last_error='nova_translation_source_pending' AND lease_until=0 AND journal_revision=%d", time(), $job['id'], $original['site_id'], self::PROTOCOL, (int) ( $job['journal_revision'] ?? 0 ) ) );
+            $changed = $this->update_job(
+                [ 'state' => "'ready'", 'attempts' => '0', 'next_attempt' => '0', 'last_error' => "'nova_translation_source_ready'", 'updated_at' => '%d', 'journal_revision' => '@journal_revision+1' ],
+                "@id=%d AND @site_id=%s AND @protocol=%s AND @identity_conflict=0 AND @state='blocked' AND @phase='received' AND @last_error='nova_translation_source_pending' AND @lease_until=0 AND @journal_revision=%d",
+                time(), $job['id'], $original['site_id'], self::PROTOCOL, (int) ( $job['journal_revision'] ?? 0 )
+            );
             if ( false === $changed ) { return $this->error(); }
             $count += (int) $changed;
         }
@@ -421,6 +494,7 @@ class Nova_Bridge_Suite_Posting_Jobs {
     }
 
     public function storage_exists() {
+        if ( $this->options ) { return true; }
         $exists = $this->db->get_var( $this->db->prepare( 'SHOW TABLES LIKE %s', $this->db->esc_like( $this->table ) ) );
         return ! empty( $this->db->last_error ) ? $this->error() : $exists === $this->table;
     }
@@ -437,7 +511,7 @@ class Nova_Bridge_Suite_Posting_Jobs {
                 ELSE NULL
             END AS publication_outcome,
             JSON_UNQUOTE(JSON_EXTRACT(payload,'$.content.url')) AS intended_url,created_at,updated_at
-            FROM {$this->table} WHERE site_id=%s
+            FROM {$this->job_rows} WHERE site_id=%s
             ORDER BY CASE WHEN state='blocked' THEN 0 WHEN state<>'complete' THEN 1 ELSE 2 END,
                 CASE WHEN state<>'complete' THEN id END ASC,id DESC LIMIT 100";
         $rows = $this->db->get_results( $this->db->prepare( $sql, $site_id ), ARRAY_A );

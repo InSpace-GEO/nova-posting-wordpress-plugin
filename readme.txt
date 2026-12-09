@@ -1,5 +1,5 @@
 === NOVA WordPress Plugin ===
-Stable tag: 1.14.6
+Stable tag: 1.14.7
 Requires at least: 6.9
 Requires PHP: 8.0
 License: Proprietary
@@ -10,6 +10,9 @@ Map existing layouts and publish NOVA deliveries to WordPress. Includes optional
 Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge Suite before activating the new plugin. Open Settings > NOVA Settings to configure layouts, the connection and optional modules.
 
 == Changelog ==
+
+= 1.14.7 =
+* New installations can receive deliveries using WordPress options when the database account cannot create plugin tables.
 
 = 1.14.6 =
 * Map newly inserted Elementor text widgets and preserve rich text in Atomic Paragraphs.

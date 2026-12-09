@@ -1,6 +1,7 @@
 <?php
 /** Signed ready-event intake and administrator delivery recovery. */
 if ( ! defined( 'ABSPATH' ) ) { exit; }
+require_once __DIR__ . '/class-nova-bridge-suite-option-journal.php';
 
 final class Nova_Bridge_Suite_Posting_Delivery {
     public const CRON_HOOK = 'nova_bridge_posting_drain';
@@ -207,7 +208,7 @@ final class Nova_Bridge_Suite_Posting_Delivery {
         $event = self::authenticate( (string) $request->get_body(), (string) $request->get_header( 'x-nova-timestamp' ), (string) $request->get_header( 'x-nova-signature' ), $connection );
         if ( is_wp_error( $event ) ) { return $event; }
         if ( empty( $connection['enabled'] ) ) { return new WP_Error( 'nova_posting_disabled', 'Delivery intake is disabled.', [ 'status' => 503 ] ); }
-        if ( self::SCHEMA_VERSION !== (int) get_option( self::SCHEMA_OPTION, 0 ) ) { return new WP_Error( 'nova_posting_connection_busy', 'A delivery or connection save is running. Please try again shortly.', [ 'status' => 409 ] ); }
+        if ( ! self::schema_ready() ) { return new WP_Error( 'nova_posting_connection_busy', 'A delivery or connection save is running. Please try again shortly.', [ 'status' => 409 ] ); }
         $woken = ( new Nova_Bridge_Suite_Posting_Discovery( $connection ) )->wake();
         if ( is_wp_error( $woken ) ) { return $woken; }
         self::schedule_backstop( time() + self::STALLED_SECONDS, true );
@@ -250,18 +251,33 @@ final class Nova_Bridge_Suite_Posting_Delivery {
         return 'none';
     }
 
+    private static function schema_ready(): bool {
+        $version = get_option( self::SCHEMA_OPTION, 0 );
+        return self::SCHEMA_VERSION === (int) $version || Nova_Bridge_Suite_Option_Journal::MODE === $version;
+    }
+
     /** Upgrade only an enabled connection; disabled installs perform no schema work. */
     public static function ensure_schema(): bool {
-        if ( self::SCHEMA_VERSION === (int) get_option( self::SCHEMA_OPTION, 0 ) ) { return true; }
+        if ( self::schema_ready() ) { return true; }
         if ( null !== self::$schema_attempted ) { return self::$schema_attempted; }
         self::$schema_attempted = false;
         $store = new Nova_Bridge_Suite_Posting_Jobs();
         $locked = $store->lock( 'schema' );
         if ( is_wp_error( $locked ) ) { return false; }
         try {
-            if ( true !== $store->install() ) { return false; }
-            update_option( self::SCHEMA_OPTION, self::SCHEMA_VERSION, false );
-            self::$schema_attempted = self::SCHEMA_VERSION === (int) get_option( self::SCHEMA_OPTION, 0 );
+            // Another request may have selected a store since our first option read.
+            foreach ( [ self::SCHEMA_OPTION, 'alloptions', 'notoptions' ] as $key ) { wp_cache_delete( $key, 'options' ); }
+            if ( self::schema_ready() ) { self::$schema_attempted = true; return true; }
+            global $wpdb, $EZSQL_ERROR;
+            $prior_errors = count( (array) $EZSQL_ERROR );
+            $version = self::SCHEMA_VERSION;
+            if ( true !== $store->install() ) {
+                $errors = array_slice( (array) $EZSQL_ERROR, $prior_errors );
+                if ( ! Nova_Bridge_Suite_Option_Journal::eligible( $wpdb, $errors ) ) { return false; }
+                $version = Nova_Bridge_Suite_Option_Journal::MODE;
+            }
+            update_option( self::SCHEMA_OPTION, $version, false );
+            self::$schema_attempted = self::schema_ready();
             return self::$schema_attempted;
         } finally { $store->unlock( 'schema' ); }
     }
@@ -340,7 +356,7 @@ final class Nova_Bridge_Suite_Posting_Delivery {
         $exists = $store->storage_exists(); if ( is_wp_error( $exists ) ) { return $exists; }
         $jobs = $exists ? $store->summaries( $connection['site_id'] ?? '' ) : [];
         if ( is_wp_error( $jobs ) ) { return $jobs; }
-        $discovery = self::SCHEMA_VERSION === (int) get_option( self::SCHEMA_OPTION, 0 ) ? $store->discovery_state( $connection['site_id'] ?? '' ) : [];
+        $discovery = self::schema_ready() ? $store->discovery_state( $connection['site_id'] ?? '' ) : [];
         $public_state = is_wp_error( $discovery ) ? [ 'last_error' => 'discovery_storage' ] : array_intersect_key( $discovery, array_flip( [ 'cycle_started', 'last_completed', 'next_attempt', 'failures', 'last_error', 'suspended', 'auth_status' ] ) );
         foreach ( $jobs as &$job ) {
             $job['recovery_action'] = self::recovery_action( (string) ( $job['state'] ?? '' ) );

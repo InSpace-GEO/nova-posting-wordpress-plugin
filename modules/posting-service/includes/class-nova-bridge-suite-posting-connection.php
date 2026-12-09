@@ -1,6 +1,7 @@
 <?php
 /** Serialize connection changes with delivery, and retain retired work outside the active journal. */
 if ( ! defined( 'ABSPATH' ) ) { exit; }
+require_once __DIR__ . '/class-nova-bridge-suite-option-journal.php';
 require_once __DIR__ . '/class-nova-wordpress-environment-copy.php';
 require_once __DIR__ . '/class-nova-bridge-suite-connection-layout-sync.php';
 
@@ -104,8 +105,12 @@ final class Nova_Bridge_Suite_Posting_Connection {
     public static function archived( $db, string $site, string $delivery ) {
         $connection = Nova_Bridge_Suite_Posting_Settings::connection();
         if ( empty( $connection['history_archived'] ) ) { return false; }
-        $table = $db->prefix . 'nova_posting_archive';
-        $found = $db->get_var( $db->prepare( "SELECT id FROM {$table} WHERE site_id=%s AND delivery_id=%s AND source_origin=%s AND record_type='job' LIMIT 1", $site, $delivery, $connection['base_url'] ) );
+        if ( Nova_Bridge_Suite_Option_Journal::active() ) {
+            $found = ( new Nova_Bridge_Suite_Option_Journal( $db ) )->archived( $site, $connection['base_url'], $delivery );
+        } else {
+            $table = $db->prefix . 'nova_posting_archive';
+            $found = $db->get_var( $db->prepare( "SELECT id FROM {$table} WHERE site_id=%s AND delivery_id=%s AND source_origin=%s AND record_type='job' LIMIT 1", $site, $delivery, $connection['base_url'] ) );
+        }
         return ! empty( $db->last_error ) ? new WP_Error( 'nova_posting_archive_read', 'Retired delivery history could not be checked.' ) : null !== $found;
     }
 
@@ -141,7 +146,9 @@ final class Nova_Bridge_Suite_Posting_Connection {
             if ( $switch && ! Nova_Bridge_Suite_Posting_Delivery::ensure_schema() ) { return new WP_Error( 'nova_posting_storage', 'Delivery storage is unavailable. The connection was not changed.' ); }
             if ( $switch ) {
                 // An already-running request from the previous plugin release has no connection lock.
-                $live = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}nova_posting_jobs WHERE state='running' AND lease_until>=%d", time() ) );
+                $options = Nova_Bridge_Suite_Option_Journal::active() ? new Nova_Bridge_Suite_Option_Journal( $wpdb ) : null;
+                $jobs = $options ? $options->jobs() : $wpdb->prefix . 'nova_posting_jobs';
+                $live = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$jobs} WHERE state='running' AND lease_until>=%d", time() ) );
                 if ( null === $live || ! empty( $wpdb->last_error ) ) { return new WP_Error( 'nova_posting_storage', 'Delivery storage could not be checked. The connection was not changed.' ); }
                 if ( (int) $live > 0 ) { return new WP_Error( 'nova_posting_connection_busy', 'A delivery is still running. Please try again after its current batch finishes.', [ 'status' => 409 ] ); }
             }
@@ -154,14 +161,14 @@ final class Nova_Bridge_Suite_Posting_Connection {
             self::$saving = true;
             try {
                 if ( $switch ) {
-                    $tables = [ $wpdb->options, $wpdb->prefix . 'nova_posting_jobs', $wpdb->prefix . 'nova_posting_discovery', $wpdb->prefix . 'nova_posting_archive' ];
+                    $tables = $options ? [ $wpdb->options ] : [ $wpdb->options, $wpdb->prefix . 'nova_posting_jobs', $wpdb->prefix . 'nova_posting_discovery', $wpdb->prefix . 'nova_posting_archive' ];
                     foreach ( $tables as $table ) {
                         $engine = $wpdb->get_var( $wpdb->prepare( 'SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=%s', $table ) );
                         if ( 'INNODB' !== strtoupper( (string) $engine ) ) { throw new RuntimeException( 'transaction_storage' ); }
                     }
                     if ( false === $wpdb->query( 'START TRANSACTION' ) ) { throw new RuntimeException( 'transaction_start' ); }
                     $transaction = true;
-                    $cancelled = self::archive( $wpdb, $previous );
+                    $cancelled = $options ? $options->archive( $previous ) : self::archive( $wpdb, $previous );
                     $next['layout_legacy_environment'] = Nova_WordPress_Environment::legacy_owner( $previous );
                     $next['history_archived'] = true;
                     if ( $copy ) { Nova_WordPress_Environment_Copy::apply( $copy, $effective ); }
