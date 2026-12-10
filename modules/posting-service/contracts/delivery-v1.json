@@ -1,6 +1,6 @@
 {
-  "source_commit": "409828213fa0531f80971f9b01b5aa08f612e351",
-  "openapi_sha256": "2f54cbddd35f83e61bb49f0cafaed36bb5237af244649571303584db799ce70b",
+  "source_commit": "6445c4df1433f2d27859e24679a4ec32c5102cd5",
+  "openapi_sha256": "429bfb4b9fff2316efe9b4586afa393036e8105608288f47a3b371815b300014",
   "schemas": {
     "Delivery": {
       "description": "Delivery identity, content and saved publishing configuration. Content uses destination field IDs when configured, or canonical source names without a template. Missing replacement values are omitted; original empty strings and arrays are preserved.",
@@ -115,7 +115,7 @@
       }
     },
     "PublishingUrlFamily": {
-      "description": "Frozen CMS relationship context for independently localized URLs. Does not replace this item's URL, language, content or ownership. Only emit after every receiving connector for the site supports this optional field.",
+      "description": "Frozen CMS relationship for distinct URL IDs grouped across locales on the same site. Translations share a URL ID and differ by language, even when this field is absent. A translation of a grouped URL carries that URL's family. Match the primary by primary_url_id and primary_language within the site. Each delivery retains its own URL, language, content and ownership. Only emit after every receiving connector for the site supports this optional field.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1451,6 +1451,10 @@
         },
         "members": {
           "$ref": "#/components/schemas/RepeatableMembers"
+        },
+        "copy_if_missing": {
+          "type": "boolean",
+          "description": "For plain text, permit composing relevant copy from eligible article content when existing wording does not fit the field purpose. Defaults to false."
         },
         "required": {
           "type": "boolean"

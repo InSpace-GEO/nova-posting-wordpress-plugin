@@ -69,6 +69,7 @@ final class Nova_Bridge_Suite_Category_Recipe {
         $draft['fields'][$path] = [ 'mode' => 'adapt', 'source_path' => '', 'required' => $required,
             'instructions' => $binding['instructions'] ?? '', 'description' => [ 'label' => $label,
                 'purpose' => 'Content for ' . $label . '.', 'value_type' => $binding['format'] === 'html' ? 'rich_text' : ( $binding['format'] === 'url' ? 'url' : 'text' ), 'constraints' => [] ] ];
+        if ( true === ( $binding['copy_if_missing'] ?? false ) ) { $draft['fields'][$path]['copy_if_missing'] = true; }
         $draft['target_descriptors'][$path] = [ 'path' => $path ];
         if ( preg_match( '/^nova_role_(.+)_[a-f0-9]{16}$/D', $binding['id'] ?? '', $match ) ) {
             $hints = [ 'title' => 'h1', 'seo_title' => 'title', 'meta_description' => 'meta_description', 'intro' => 'top_content', 'top_content' => 'top_content', 'bottom_content' => 'bottom_content', 'rich_text' => 'bottom_content' ];

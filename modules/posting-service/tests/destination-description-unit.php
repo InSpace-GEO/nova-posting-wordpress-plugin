@@ -110,4 +110,11 @@ foreach ( [ 'article_faq_questions' => [ 'question', 'answer' ], 'service_proces
         destination_error( $fit( $invalid ), 'Reject invalid member sets, overflow and pre-encoded strings.' );
     }
 }
+$copy = $draft;
+$copy['fields']['/badge']['copy_if_missing'] = true;
+$enabled = Nova_Bridge_Suite_Writing_Adapter::destination_description( $copy );
+destination_check( true === array_column( $enabled['fields'], null, 'id' )[$badge_id]['copy_if_missing'], 'Plain text can opt in to composed wording.' );
+destination_check( ! isset( $fields[$badge_id]['copy_if_missing'] ), 'Instructions alone do not permit composition.' );
+$copy['fields']['/badge']['copy_if_missing'] = false;
+destination_check( $export === Nova_Bridge_Suite_Writing_Adapter::destination_description( $copy ), 'Clearing the permission restores the original wire description.' );
 echo 'PASS ' . $checks . " destination-description and local simulation assertions\n";

@@ -323,6 +323,10 @@ final class Nova_Bridge_Suite_Mapping_Drafts {
             }
             $draft['fields'][ $path ] = [ 'mode' => $field['mode'], 'source_path' => $source, 'instructions' => $field['instructions'] ?? '', 'binding' => $descriptor['binding'] ?? '' ];
             if ( null !== $description ) { $draft['fields'][ $path ]['description'] = $description; }
+            if ( isset( $field['copy_if_missing'] ) ) {
+                if ( ! is_bool( $field['copy_if_missing'] ) || ( $field['copy_if_missing'] && ( 'adapt' !== $field['mode'] || 'text' !== ( $description['value_type'] ?? '' ) ) ) ) { return self::error( 'field', 'Only adapted plain-text fields can allow new wording.' ); }
+                if ( $field['copy_if_missing'] ) { $draft['fields'][$path]['copy_if_missing'] = true; }
+            }
             $protected_slot = $field['protected_slot'] ?? '';
             $retained_guard = $previous['fields'][ $path ] ?? null;
             $retained_slot = $retained_guard && 'protected' === ( $retained_guard['mode'] ?? '' ) && $protected_slot === ( $retained_guard['protected_slot'] ?? null );

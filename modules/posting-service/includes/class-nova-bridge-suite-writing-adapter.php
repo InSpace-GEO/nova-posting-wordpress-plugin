@@ -97,6 +97,7 @@ final class Nova_Bridge_Suite_Writing_Adapter {
             $id = self::field_id( $path ); if ( in_array( $id, $ids, true ) ) { return self::error( 'destination', 'Destination identities must be unique.' ); }
             $ids[ $path ] = $id;
             $item = [ 'id' => $id ] + $description + [ 'required' => $field['required'] ?? false, 'instructions' => $field['instructions'] ?? '' ];
+            if ( 'text' === $item['value_type'] && true === ( $field['copy_if_missing'] ?? false ) ) { $item['copy_if_missing'] = true; }
             if ( 'repeatable' === $item['value_type'] ) {
                 $native = $draft['posting_fields'][$path] ?? [];
                 $members = 'halo' === ( $native['provider'] ?? '' ) ? Nova_WordPress_Halo_Fields::repeatable_members( $native ) : [];
@@ -290,7 +291,7 @@ final class Nova_Bridge_Suite_Writing_Adapter {
 
     public static function warnings( array $draft ): array {
         if ( isset( $draft['article'] ) ) { return [ 'The complete article content and native heading are copied directly from NOVA. WordPress applies the saved element rules locally.' ]; }
-        if ( self::is_destination_draft( $draft ) ) { return [ 'V3 uses field purposes and instructions to select existing source text. It does not generate or rewrite content. The whole template uses fitting; existing source selections become preferences rather than exact copy bindings.', 'Only existing scalar destinations and fixed groups are supported. Required missing values or impossible constraints block fitting; optional missing values preserve the existing field.' ]; }
+        if ( self::is_destination_draft( $draft ) ) { return [ 'V3 uses field purposes and instructions to select existing source text. Plain-text fields can also allow new wording when suitable source wording is missing. The whole template uses fitting; existing source selections become preferences rather than exact copy bindings.', 'Only existing scalar destinations and fixed groups are supported. Required missing values or impossible constraints block fitting; optional missing values preserve the existing field.' ]; }
         $warnings = [ 'V1 copies the selected delivery fields directly, including supported nested targets. No LLM fitting is requested. Adding field or template instructions selects V3 on the next synchronization.' ];
         if ( ! empty( $draft['skipped_sources'] ) ) { $warnings[] = 'Skipped sources are omitted from this publishing mapping. NOVA may still deliver them; their generation is unchanged.'; }
         return $warnings;
