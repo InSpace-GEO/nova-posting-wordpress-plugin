@@ -117,7 +117,14 @@ final class Nova_Bridge_Suite_Stored_Recipe_Sync {
 
     private static function synchronize( array $connection, $client, array $record, string $recover_template_id, array $replacements, ?string $confirmed_prefix, array $confirmed_prefixes ) {
         $default = Nova_Bridge_Suite_Layout_Recipes::defaults()[$record['resource_id']] ?? [];
-        if ( ( $default['id'] ?? '' ) !== $record['id'] || ( $default['revision'] ?? 0 ) !== $record['revision'] ) { return self::error( 'default_changed', 'Reload the current saved creation default before synchronizing.' ); }
+        if ( ( ( $default['id'] ?? '' ) !== $record['id'] || ( $default['revision'] ?? 0 ) !== $record['revision'] ) &&
+            ( empty( $record['halo_manifest'] ) || ! Nova_Bridge_Suite_Layout_Recipes::current_halo_destination( $record, $default ) ) ) { return self::error( 'default_changed', 'Reload the current saved creation default before synchronizing.' ); }
+        if ( isset( $record['halo_manifest'] ) ) {
+            $selector = Nova_Bridge_Suite_Layout_URL_Routes::selector( $record['resource_id'], $record['source_reference'] ?? [] );
+            if ( $record['halo_manifest']['theme'] !== get_stylesheet() || $record['halo_manifest']['route'] !== ( $selector['path_prefix'] ?? null ) ) {
+                return self::error( 'halo_route', 'The active theme or registered permalink base has changed. Review the HALO destination before synchronizing.' );
+            }
+        }
         $draft = Nova_Bridge_Suite_Stored_Layout::from_recipe( $record ); if ( is_wp_error( $draft ) ) { return $draft; }
         $page_type = $draft['profile_page_type'];
         $reply = $client->site_request( 'GET', '/template-defaults' ); $defaults = self::defaults( $reply ); if ( is_wp_error( $defaults ) ) { return $defaults; }

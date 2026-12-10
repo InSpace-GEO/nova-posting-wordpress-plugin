@@ -39,8 +39,9 @@ final class Nova_WordPress_Layout_SEO {
         if ( ! is_array( $fields ) || count( $fields ) > 16 ) { throw new InvalidArgumentException( 'Choose supported SEO title and description fields.' ); }
         foreach ( $fields as $path => $field ) {
             if ( ! is_array( $field ) || ! is_string( $field['provider'] ?? null ) || ! self::provider( $field['provider'] ) || ! in_array( $field['field'] ?? '', [ 'title', 'description' ], true )
-                || $path !== self::path( $field['provider'], $field['field'] ) || array_diff( array_keys( $field ), [ 'provider', 'field', 'label', 'required', 'instructions' ] )
+                || $path !== self::path( $field['provider'], $field['field'] ) || array_diff( array_keys( $field ), [ 'provider', 'field', 'label', 'required', 'instructions', 'copy_if_missing' ] )
                 || ( isset( $field['required'] ) && ! is_bool( $field['required'] ) ) ) { throw new InvalidArgumentException( 'The saved SEO destination is unsupported.' ); }
+            if ( isset( $field['copy_if_missing'] ) && ! is_bool( $field['copy_if_missing'] ) ) { throw new InvalidArgumentException( 'Use a boolean for the new wording permission.' ); }
             foreach ( [ 'label' => 200, 'instructions' => 8000 ] as $key => $limit ) {
                 $text = $field[$key] ?? '';
                 if ( ! is_string( $text ) || strlen( $text ) > $limit || false !== strpos( $text, "\0" ) || 1 !== preg_match( '//u', $text ) ) { throw new InvalidArgumentException( 'SEO labels and instructions must be bounded text.' ); }

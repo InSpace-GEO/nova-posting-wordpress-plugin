@@ -85,12 +85,12 @@ final class Nova_Bridge_Suite_Mapping_Drafts {
     }
 
     public static function normalize_description( $value ) {
-        if ( ! is_array( $value ) || array_diff( array_keys( $value ), [ 'label', 'purpose', 'value_type', 'constraints' ] ) || ! self::text( $value['label'] ?? null, 200, false ) || ! self::text( $value['purpose'] ?? '', 2000 ) || ! in_array( $value['value_type'] ?? null, [ 'text', 'rich_text', 'url', 'email', 'image', 'list', 'link' ], true ) ) { return self::error( 'description', 'Describe the destination with a label, supported value type and optional purpose.' ); }
+        if ( ! is_array( $value ) || array_diff( array_keys( $value ), [ 'label', 'purpose', 'value_type', 'constraints' ] ) || ! self::text( $value['label'] ?? null, 200, false ) || ! self::text( $value['purpose'] ?? '', 2000 ) || ! in_array( $value['value_type'] ?? null, [ 'text', 'rich_text', 'url', 'email', 'image', 'list', 'link', 'repeatable' ], true ) ) { return self::error( 'description', 'Describe the destination with a label, supported value type and optional purpose.' ); }
         $constraints = $value['constraints'] ?? [];
         if ( ! is_array( $constraints ) || array_diff( array_keys( $constraints ), [ 'max_length', 'min_items', 'max_items' ] ) ) { return self::error( 'constraints', 'Use only supported destination length and item constraints.' ); }
         foreach ( $constraints as $key => $limit ) {
             $minimum = 'max_length' === $key ? 1 : 0; $maximum = 'max_length' === $key ? 100000 : 500;
-            if ( ( 'max_length' === $key && ! in_array( $value['value_type'], [ 'text', 'rich_text', 'url', 'email' ], true ) ) || ( 'max_length' !== $key && 'list' !== $value['value_type'] ) ) { return self::error( 'constraints', 'Length limits apply to scalar text; item limits apply to list destinations.' ); }
+            if ( ( 'max_length' === $key && ! in_array( $value['value_type'], [ 'text', 'rich_text', 'url', 'email' ], true ) ) || ( 'max_length' !== $key && ! in_array( $value['value_type'], [ 'list', 'repeatable' ], true ) ) ) { return self::error( 'constraints', 'Length limits apply to scalar text; item limits apply to list destinations.' ); }
             if ( ! is_int( $limit ) || $limit < $minimum || $limit > $maximum ) { return self::error( 'constraints', 'Destination constraints must be bounded integer counts.' ); }
         }
         if ( isset( $constraints['max_items'] ) && $constraints['max_items'] < ( $constraints['min_items'] ?? 0 ) ) { return self::error( 'constraints', 'Maximum item count cannot be lower than minimum item count.' ); }
@@ -323,6 +323,10 @@ final class Nova_Bridge_Suite_Mapping_Drafts {
             }
             $draft['fields'][ $path ] = [ 'mode' => $field['mode'], 'source_path' => $source, 'instructions' => $field['instructions'] ?? '', 'binding' => $descriptor['binding'] ?? '' ];
             if ( null !== $description ) { $draft['fields'][ $path ]['description'] = $description; }
+            if ( isset( $field['copy_if_missing'] ) ) {
+                if ( ! is_bool( $field['copy_if_missing'] ) || ( $field['copy_if_missing'] && ( 'adapt' !== $field['mode'] || 'text' !== ( $description['value_type'] ?? '' ) ) ) ) { return self::error( 'field', 'Only adapted plain-text fields can allow new wording.' ); }
+                if ( $field['copy_if_missing'] ) { $draft['fields'][$path]['copy_if_missing'] = true; }
+            }
             $protected_slot = $field['protected_slot'] ?? '';
             $retained_guard = $previous['fields'][ $path ] ?? null;
             $retained_slot = $retained_guard && 'protected' === ( $retained_guard['mode'] ?? '' ) && $protected_slot === ( $retained_guard['protected_slot'] ?? null );

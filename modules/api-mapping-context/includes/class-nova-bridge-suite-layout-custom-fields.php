@@ -89,12 +89,17 @@ final class Nova_Bridge_Suite_Layout_Custom_Fields {
                 $path = self::path( 'acf', $m[1] );
                 if ( isset( $fields[$path] ) || empty( $schema ) || ! empty( $schema['readonly'] ) || ! empty( $schema['disabled'] ) || ! empty( $schema['multiple'] ) ) { throw new InvalidArgumentException( 'Choose one writable registration for each custom field.' ); }
                 $fields[$path] = [ 'provider' => 'acf', 'name' => $schema['name'] ?? '', 'key' => $schema['key'] ?? '', 'type' => $schema['type'] ?? '', 'label' => $binding['label'] ?? $schema['label'] ?? $m[1], 'instructions' => $binding['instructions'] ?? $schema['instructions'] ?? '', 'required' => ! empty( $binding['required'] ) ];
+                if ( true === ( $binding['copy_if_missing'] ?? false ) ) { $fields[$path]['copy_if_missing'] = true; }
             }
         }
         if ( count( $fields ) > 64 ) { throw new InvalidArgumentException( 'Choose up to 64 editorial custom fields.' ); }
         $names = array_change_key_case( self::retained_meta( $recipe ), CASE_LOWER );
         foreach ( $fields as $path => $field ) {
-            if ( ! is_array( $field ) || ! self::valid( $field ) || $path !== self::path( $field['provider'], $field['name'] ) || array_key_exists( strtolower( $field['name'] ), $names ) || array_diff( array_keys( $field ), array_merge( [ 'provider', 'key', 'name', 'type', 'label', 'instructions', 'required' ], 'halo' === ( $field['provider'] ?? '' ) ? [ 'schema' ] : [] ) ) ) { throw new InvalidArgumentException( 'One of the selected custom fields is unsupported, duplicated or already used by the saved design.' ); }
+            if ( ! is_array( $field ) || ! self::valid( $field ) || $path !== self::path( $field['provider'], $field['name'] ) || array_key_exists( strtolower( $field['name'] ), $names ) || array_diff( array_keys( $field ), array_merge( [ 'provider', 'key', 'name', 'type', 'label', 'instructions', 'required', 'copy_if_missing' ], 'halo' === ( $field['provider'] ?? '' ) ? [ 'schema' ] : [] ) ) ) { throw new InvalidArgumentException( 'One of the selected custom fields is unsupported, duplicated or already used by the saved design.' ); }
+            if ( isset( $field['copy_if_missing'] ) ) {
+                $type = 'halo' === $field['provider'] ? Nova_WordPress_Halo_Fields::value_type( $field ) : self::value_type( $field['type'] );
+                if ( ! is_bool( $field['copy_if_missing'] ) || ( $field['copy_if_missing'] && ( 'text' !== $type || ( 'halo' === $field['provider'] && ( 'string' !== $field['type'] || 'seo_canonical_url' === $field['name'] ) ) ) ) ) { throw new InvalidArgumentException( 'Only plain-text fields can allow new wording.' ); }
+            }
             foreach ( [ 'label' => 200, 'instructions' => 8000 ] as $name => $max ) {
                 $v = $field[$name] ?? ''; if ( ! is_string( $v ) || strlen( $v ) > $max || false !== strpos( $v, "\0" ) || 1 !== preg_match( '//u', $v ) ) { throw new InvalidArgumentException( 'Custom field labels and instructions must be bounded text.' ); }
             }

@@ -97,6 +97,16 @@ final class Nova_Bridge_Suite_Writing_Adapter {
             $id = self::field_id( $path ); if ( in_array( $id, $ids, true ) ) { return self::error( 'destination', 'Destination identities must be unique.' ); }
             $ids[ $path ] = $id;
             $item = [ 'id' => $id ] + $description + [ 'required' => $field['required'] ?? false, 'instructions' => $field['instructions'] ?? '' ];
+            if ( 'text' === $item['value_type'] && true === ( $field['copy_if_missing'] ?? false ) ) { $item['copy_if_missing'] = true; }
+            if ( 'repeatable' === $item['value_type'] ) {
+                $native = $draft['posting_fields'][$path] ?? [];
+                $members = 'halo' === ( $native['provider'] ?? '' ) ? Nova_WordPress_Halo_Fields::repeatable_members( $native ) : [];
+                if ( ! $members ) { return self::error( 'repeatable_schema', 'The selected field has no supported native record schema.' ); }
+                $item['members'] = $members;
+                foreach ( [ 'minItems' => 'min_items', 'maxItems' => 'max_items' ] as $key => $constraint ) {
+                    if ( isset( $native['schema'][$key] ) ) { $item['constraints'][$constraint] = $native['schema'][$key]; }
+                }
+            }
             if ( ! $item['constraints'] ) { unset( $item['constraints'] ); }
             foreach ( [ 'element', 'logical_field' ] as $key ) { if ( isset( $draft['target_descriptors'][ $path ][ $key ] ) ) { $item[ $key ] = $draft['target_descriptors'][ $path ][ $key ]; } }
             $fields[] = $item;
@@ -136,6 +146,26 @@ final class Nova_Bridge_Suite_Writing_Adapter {
             $id = self::field_id( $path ); $rule = $known[ $id ];
             if ( ! array_key_exists( $id, $values ) || null === $values[ $id ] ) {
                 if ( $rule['required'] ) { return self::error( 'fitted_required', 'A required destination has no fitted value: ' . $rule['label'] ); }
+                continue;
+            }
+            if ( 'repeatable' === $rule['value_type'] ) {
+                $rows = $values[$id];
+                if ( ! is_array( $rows ) || array_values( $rows ) !== $rows || count( $rows ) < ( $rule['constraints']['min_items'] ?? 0 ) || count( $rows ) > ( $rule['constraints']['max_items'] ?? 500 ) ) {
+                    return self::error( 'fitted_rows', 'Invalid record list for ' . $rule['label'] );
+                }
+                $keys = array_column( $rule['members'], 'key' );
+                foreach ( $rows as $index => $row ) {
+                    if ( ! is_array( $row ) || array_diff( $keys, array_keys( $row ) ) || array_diff( array_keys( $row ), $keys ) ) {
+                        return self::error( 'fitted_row', sprintf( 'Incomplete or unknown members in %s row %d.', $rule['label'], $index + 1 ) );
+                    }
+                    foreach ( $rule['members'] as $member ) {
+                        $text = $row[$member['key']];
+                        if ( ! is_string( $text ) || '' === trim( $text ) || ( 'text' === $member['value_type'] ? wp_strip_all_tags( $text ) !== $text : wp_kses_post( $text ) !== $text ) ) {
+                            return self::error( 'fitted_member', sprintf( 'Invalid %s in %s row %d.', $member['key'], $rule['label'], $index + 1 ) );
+                        }
+                    }
+                }
+                $result[$path] = $rows;
                 continue;
             }
             if ( ! in_array( $rule['value_type'], [ 'text', 'rich_text', 'url', 'email' ], true ) ) { return self::error( 'fitted_writer', 'This compound value still requires a verified typed native writer.' ); }
@@ -190,7 +220,7 @@ final class Nova_Bridge_Suite_Writing_Adapter {
             }
             foreach ( $description['fields'] as $field ) {
                 if ( '' === trim( $field['purpose'] ) ) { return self::error( 'purpose_required', 'Describe the purpose of each V3 field before synchronization: ' . $field['label'] ); }
-                if ( ! in_array( $field['value_type'], [ 'text', 'rich_text', 'url', 'email' ], true ) ) { return self::error( 'scalar_only', 'V3 synchronization supports text, rich text, URL and email fields. Keep compound image, link and list descriptions local.', 409 ); }
+                if ( ! in_array( $field['value_type'], [ 'text', 'rich_text', 'url', 'email', 'repeatable' ], true ) ) { return self::error( 'scalar_only', 'V3 synchronization supports text, rich text, URL and email fields. Keep compound image, link and list descriptions local.', 409 ); }
             }
             $input = [ 'name' => $description['name'], 'page_type' => $description['page_type'],
                 'definition' => [ 'version' => 3, 'instructions' => $description['instructions'], 'fields' => $description['fields'], 'groups' => $description['groups'] ],
@@ -261,7 +291,7 @@ final class Nova_Bridge_Suite_Writing_Adapter {
 
     public static function warnings( array $draft ): array {
         if ( isset( $draft['article'] ) ) { return [ 'The complete article content and native heading are copied directly from NOVA. WordPress applies the saved element rules locally.' ]; }
-        if ( self::is_destination_draft( $draft ) ) { return [ 'V3 uses field purposes and instructions to select existing source text. It does not generate or rewrite content. The whole template uses fitting; existing source selections become preferences rather than exact copy bindings.', 'Only existing scalar destinations and fixed groups are supported. Required missing values or impossible constraints block fitting; optional missing values preserve the existing field.' ]; }
+        if ( self::is_destination_draft( $draft ) ) { return [ 'V3 uses field purposes and instructions to select existing source text. Plain-text fields can also allow new wording when suitable source wording is missing. The whole template uses fitting; existing source selections become preferences rather than exact copy bindings.', 'Only existing scalar destinations and fixed groups are supported. Required missing values or impossible constraints block fitting; optional missing values preserve the existing field.' ]; }
         $warnings = [ 'V1 copies the selected delivery fields directly, including supported nested targets. No LLM fitting is requested. Adding field or template instructions selects V3 on the next synchronization.' ];
         if ( ! empty( $draft['skipped_sources'] ) ) { $warnings[] = 'Skipped sources are omitted from this publishing mapping. NOVA may still deliver them; their generation is unchanged.'; }
         return $warnings;

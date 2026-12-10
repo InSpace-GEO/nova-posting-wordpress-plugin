@@ -1,6 +1,6 @@
 {
-  "source_commit": "bef66babbec47667ea32f82607cb75bfbb606146",
-  "openapi_sha256": "956323d416a62b3635a0fdc805048f05f82096dd5c52bef9dc12bf9636fa1ba2",
+  "source_commit": "6445c4df1433f2d27859e24679a4ec32c5102cd5",
+  "openapi_sha256": "429bfb4b9fff2316efe9b4586afa393036e8105608288f47a3b371815b300014",
   "schemas": {
     "Delivery": {
       "description": "Delivery identity, content and saved publishing configuration. Content uses destination field IDs when configured, or canonical source names without a template. Missing replacement values are omitted; original empty strings and arrays are preserved.",
@@ -96,7 +96,7 @@
             "pattern": "^[a-z][a-z0-9_]*$"
           },
           "additionalProperties": {
-            "oneOf": [
+            "anyOf": [
               {
                 "type": "string"
               },
@@ -105,6 +105,9 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              {
+                "$ref": "#/components/schemas/RepeatableRows"
               }
             ]
           }
@@ -112,7 +115,7 @@
       }
     },
     "PublishingUrlFamily": {
-      "description": "Frozen CMS relationship context for independently localized URLs. Does not replace this item's URL, language, content or ownership. Only emit after every receiving connector for the site supports this optional field.",
+      "description": "Frozen CMS relationship for distinct URL IDs grouped across locales on the same site. Translations share a URL ID and differ by language, even when this field is absent. A translation of a grouped URL carries that URL's family. Match the primary by primary_url_id and primary_language within the site. Each delivery retains its own URL, language, content and ownership. Only emit after every receiving connector for the site supports this optional field.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -205,8 +208,12 @@
                   "url",
                   "email",
                   "image",
-                  "list"
+                  "list",
+                  "repeatable"
                 ]
+              },
+              "members": {
+                "$ref": "#/components/schemas/RepeatableMembers"
               },
               "required": {
                 "type": "boolean"
@@ -292,6 +299,51 @@
               }
             }
           }
+        }
+      }
+    },
+    "RepeatableMembers": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "value_type",
+          "required"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "value_type": {
+            "type": "string",
+            "enum": [
+              "text",
+              "rich_text"
+            ]
+          },
+          "required": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "RepeatableRows": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "minProperties": 1,
+        "maxProperties": 32,
+        "propertyNames": {
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "additionalProperties": {
+          "type": "string"
         }
       }
     },
@@ -1226,7 +1278,14 @@
             "pattern": "^[a-z][a-z0-9_]*$"
           },
           "additionalProperties": {
-            "type": "string"
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/RepeatableRows"
+              }
+            ]
           }
         },
         "publication_status": {
@@ -1386,8 +1445,16 @@
             "email",
             "image",
             "list",
-            "link"
+            "link",
+            "repeatable"
           ]
+        },
+        "members": {
+          "$ref": "#/components/schemas/RepeatableMembers"
+        },
+        "copy_if_missing": {
+          "type": "boolean",
+          "description": "For plain text, permit composing relevant copy from eligible article content when existing wording does not fit the field purpose. Defaults to false."
         },
         "required": {
           "type": "boolean"

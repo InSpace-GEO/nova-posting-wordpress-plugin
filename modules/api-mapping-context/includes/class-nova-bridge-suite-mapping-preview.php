@@ -88,6 +88,10 @@ final class Nova_Bridge_Suite_Mapping_Preview {
 		header( 'Referrer-Policy: no-referrer' );
 		if ( self::$canvas ) {
 			if ( 'post' === $type ) {
+				if ( isset( $_GET['nova_halo_field'] ) && is_string( $_GET['nova_halo_field'] ) && current_user_can( 'edit_post', $id ) ) {
+					self::$canvas['haloField'] = sanitize_key( wp_unslash( $_GET['nova_halo_field'] ) );
+					Nova_WordPress_Halo_Manifest::probe( $id, self::$canvas['haloField'], self::$canvas['sessionId'] );
+				}
 				add_filter( 'bricks/element/render_attributes', static function ( $attributes, $key, $element ) {
                     if ( '_root' === $key && get_the_ID() === self::$canvas['referenceId'] && isset( $element->id ) ) {
                         $attributes['_root']['data-nova-bricks-id'] = $element->id;

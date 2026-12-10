@@ -83,7 +83,10 @@ final class Nova_Bridge_Suite_Stored_Recipe_Layout {
             }
             if ( isset( $draft['posting_fields'][$path] ) ) {
                 $spec = $draft['posting_fields'][$path];
-                if ( ( $descriptor['builder'] ?? '' ) !== 'custom_field' || $field['description']['value_type'] !== ( 'halo' === $spec['provider'] ? Nova_WordPress_Halo_Fields::value_type( $spec ) : Nova_Bridge_Suite_Layout_Custom_Fields::value_type( $spec['type'] ) ) ) { self::fail( 'The approved editorial custom field has changed.' ); }
+                $expected_type = 'halo' === $spec['provider'] ? Nova_WordPress_Halo_Fields::value_type( $spec ) : Nova_Bridge_Suite_Layout_Custom_Fields::value_type( $spec['type'] );
+                // Frozen scalar revisions retain their original JSON-string writer.
+                $legacy_list = 'repeatable' === $expected_type && 'rich_text' === $field['description']['value_type'];
+                if ( ( $descriptor['builder'] ?? '' ) !== 'custom_field' || ( ! $legacy_list && $field['description']['value_type'] !== $expected_type ) ) { self::fail( 'The approved editorial custom field has changed.' ); }
                 $bindings[$path] = [ 'kind' => 'custom_field', 'mode' => $mode, 'name' => $spec['name'], 'provider' => $spec['provider'], 'key' => $spec['key'], 'type' => $spec['type'] ] + ( 'halo' === $spec['provider'] ? [ 'schema' => $spec['schema'] ] : [] );
                 continue;
             }
@@ -171,6 +174,7 @@ final class Nova_Bridge_Suite_Stored_Recipe_Layout {
                 $value_type = 'html' === $binding['format'] ? 'rich_text' : ( 'url' === $binding['format'] ? 'url' : 'text' );
                 $label = isset( $binding['label'] ) && '' !== trim( $binding['label'] ) ? $binding['label'] : $field['label'];
                 $draft['fields'][$path] = [ 'mode' => 'adapt', 'source_path' => '', 'required' => ! empty( $binding['required'] ) || Nova_Bridge_Suite_Recipe_Native_Media::TITLE === $path, 'instructions' => $binding['instructions'] ?? '', 'description' => [ 'label' => $label, 'purpose' => 'Content for ' . $label . ( empty( $binding['source'] ) ? '.' : ', described by ' . $binding['source'] . '.' ), 'value_type' => $value_type, 'constraints' => [] ] ];
+                if ( true === ( $binding['copy_if_missing'] ?? false ) ) { $draft['fields'][$path]['copy_if_missing'] = true; }
                 $draft['target_descriptors'][$path] = [ 'path' => $path, 'builder' => $builder ];
                 $body_field = 'gutenberg' === $builder && 'core/paragraph' === ( $field['element_type'] ?? '' );
                 if ( 'html' === $binding['format'] && ( ! empty( $field['paragraph_body'] ) || 'brizy' === $builder && in_array( 'html', $field['allowed_formats'] ?? [], true ) ) ) { $body_field = true; }
@@ -199,6 +203,7 @@ final class Nova_Bridge_Suite_Stored_Recipe_Layout {
             foreach ( Nova_Bridge_Suite_Layout_Custom_Fields::selections( $recipe ) as $path => $entry ) {
                 $label = trim( $entry['label'] ?? '' ) ?: $entry['name'];
                 $draft['fields'][$path] = [ 'mode' => 'adapt', 'source_path' => '', 'required' => ! empty( $entry['required'] ), 'instructions' => $entry['instructions'] ?? '', 'description' => [ 'label' => $label, 'purpose' => 'Editorial content for ' . $label . '.', 'value_type' => ( 'halo' === $entry['provider'] ? Nova_WordPress_Halo_Fields::value_type( $entry ) : Nova_Bridge_Suite_Layout_Custom_Fields::value_type( $entry['type'] ) ), 'constraints' => [] ] ];
+                if ( true === ( $entry['copy_if_missing'] ?? false ) ) { $draft['fields'][$path]['copy_if_missing'] = true; }
                 $draft['posting_fields'][$path] = array_intersect_key( $entry, array_flip( [ 'provider', 'key', 'name', 'type', 'schema' ] ) );
                 if ( 'halo' === $entry['provider'] ) { $draft['fields'][$path]['instructions'] = Nova_WordPress_Halo_Fields::instructions( $entry ) . ' ' . ( $entry['instructions'] ?? '' ); }
                 $draft['target_descriptors'][$path] = [ 'path' => $path, 'builder' => 'custom_field' ];
@@ -208,6 +213,7 @@ final class Nova_Bridge_Suite_Stored_Recipe_Layout {
                 $label = $entry['label'] ?? ( 'title' === $entry['field'] ? 'SEO title' : 'Meta description' );
                 $instructions = 'Use the supplied ' . $source . ' for this SEO field. Preserve its meaning; do not use the visible heading as a substitute for an available SEO title. If the source is absent, omit this optional field.';
                 $draft['fields'][$path] = [ 'mode' => 'adapt', 'source_path' => '', 'required' => ! empty( $entry['required'] ), 'instructions' => $instructions . ( empty( $entry['instructions'] ) ? '' : ' Additional instructions: ' . $entry['instructions'] ), 'description' => [ 'label' => $label, 'purpose' => $label . ' for search results.', 'value_type' => 'text', 'constraints' => [] ] ];
+                if ( true === ( $entry['copy_if_missing'] ?? false ) ) { $draft['fields'][$path]['copy_if_missing'] = true; }
                 $draft['target_descriptors'][$path] = [ 'path' => $path, 'builder' => 'seo' ];
                 $draft['source_hints'][$path] = [ $source ];
                 $draft['seo_fields'][$path] = $entry;

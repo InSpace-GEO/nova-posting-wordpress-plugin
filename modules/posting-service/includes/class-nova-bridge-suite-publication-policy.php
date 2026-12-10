@@ -11,9 +11,14 @@ final class Nova_Bridge_Suite_Publication_Policy {
 
     public static function publication( array $content, string $configured, string $existing_status = '' ): string {
         $test = self::test_url( $content['url'] ?? null );
-        if ( ! array_key_exists( 'publication_status', $content ) ) { return $test ? 'draft' : $configured; }
-        $requested = $content['publication_status'];
-        if ( ! in_array( $requested, [ 'draft', 'publish' ], true ) ) { return 'unsupported'; }
+        $explicit = array_key_exists( 'publication_status', $content );
+        $requested = $explicit ? $content['publication_status'] : $configured;
+        if ( $explicit && ! in_array( $requested, [ 'draft', 'publish' ], true ) ) { return 'unsupported'; }
+        if ( 'draft' === $existing_status && 'publish' === $requested && class_exists( 'Nova_WordPress_Halo_Manifest' )
+            && Nova_WordPress_Halo_Manifest::protects_drafts() ) {
+            return 'draft';
+        }
+        if ( ! $explicit ) { return $test ? 'draft' : $configured; }
         // Draft intent preserves existing pages, including status-bearing demo retries.
         if ( '' !== $existing_status && ( $test || 'draft' === $requested ) ) { return $existing_status; }
         return $test ? 'draft' : $requested;

@@ -547,6 +547,11 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
                 $record['state'] = 'saved'; self::checkpoint( $key, $record ); self::check_url( $plan, $id );
                 if ( get_post_status( $id ) !== $plan['desired_status'] ) {
                     Nova_Bridge_Suite_Draft_Slug::for_post( $id, static function () use ( $plan, $id, &$record, $key ) {
+                        // A resumed plan may predate an editor moving the existing target back to draft.
+                        if ( $plan['target_post_id'] && 'publish' === $plan['desired_status'] && 'draft' === get_post_status( $id )
+                            && class_exists( 'Nova_WordPress_Halo_Manifest' ) && Nova_WordPress_Halo_Manifest::protects_drafts() ) {
+                            self::fail( 'human_changed', 'The existing page is now protected as a draft. Review the delivery again.' );
+                        }
                         if ( ! in_array( get_post_status( $id ), [ 'draft', 'publish' ], true ) || wp_unique_post_slug( $plan['target']['slug'], $id, $plan['desired_status'], $plan['post_type'], $plan['target']['parent'] ) !== $plan['target']['slug'] ) { self::fail( 'publication', 'The page status or planned slug changed before publication.' ); }
                         $record['state'] = 'publishing'; self::checkpoint( $key, $record ); self::checked( self::save_with_term_policy( $plan, $id, static fn() => wp_update_post( [ 'ID' => $id, 'post_status' => $plan['desired_status'] ], true ) ) );
                     } );
