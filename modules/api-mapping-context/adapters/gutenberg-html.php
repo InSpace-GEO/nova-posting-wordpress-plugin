@@ -35,6 +35,59 @@ final class Nova_Mapping_Gutenberg_HTML {
         return $blocks;
     }
 
+    /** Project only editorial text for other builders that store a complete HTML fragment. */
+    public static function editorial_fields( string $html ): array {
+        $plan = self::plan( $html, true, true );
+        $fields = [];
+        foreach ( $plan['fields'] as $key => $field ) {
+            if ( ! in_array( $field['kind'], [ 'heading', 'body', 'question', 'answer', 'text', 'link_text' ], true ) ) { continue; }
+            $owner = $plan['owners'][$key] ?? '';
+            if ( 'text' === $field['kind'] && $owner ) {
+                foreach ( array_keys( $plan['details'] ?? [] ) as $details ) {
+                    if ( str_starts_with( $owner, $details . '/' ) ) {
+                        $field['kind'] = 'answer';
+                        $field['label'] = self::label( 'answer', $field['value'] );
+                        break;
+                    }
+                }
+            }
+            $field['allowed_formats'] = [ $field['format'] ];
+            unset( $field['paragraph_body'] );
+            $fields[$key] = $field;
+        }
+        return $fields;
+    }
+
+    /** Apply selected text spans in reverse byte order, preserving every other source byte. */
+    public static function render_editorial_fields( string $html, array $values ): string {
+        $plan = self::plan( $html, true, true );
+        if ( array_diff_key( $values, self::editorial_fields( $html ) ) ) {
+            throw new InvalidArgumentException( 'Cannot locate the captured HTML article field.' );
+        }
+        $source = $html;
+        $spans = $plan['spans'];
+        krsort( $spans, SORT_NUMERIC );
+        foreach ( $spans as $start => $span ) {
+            if ( ! isset( $span['key'] ) || ! array_key_exists( $span['key'], $values ) ) { continue; }
+            $raw = substr( $html, $start, $span['length'] );
+            $value = self::render_span( $raw, $span, $values, $plan['fields'] );
+            $html = substr_replace( $html, $value, $start, $span['length'] );
+        }
+        if ( $html !== $source && ! empty( $plan['details'] ) && false !== stripos( $html, 'application/ld+json' ) ) {
+            require_once dirname( __DIR__ ) . '/includes/class-nova-bridge-suite-elementor-faq-schema.php';
+            $fragments = static function ( string $markup, array $projection ): array {
+                $rows = [];
+                foreach ( array_keys( $projection['details'] ?? [] ) as $path ) {
+                    [ $offset, $length ] = $projection['ranges'][$path];
+                    $rows[] = substr( $markup, $offset, $length );
+                }
+                return $rows;
+            };
+            $html = Nova_Bridge_Suite_Elementor_FAQ_Schema::sync( $html, $fragments( $source, $plan ), $fragments( $html, self::plan( $html, true, true ) ) );
+        }
+        return $html;
+    }
+
     /** Compare the actual WordPress source for both legacy and newly captured recipes. */
     public static function source_blocks( array $current ): array {
         foreach ( $current as &$block ) {

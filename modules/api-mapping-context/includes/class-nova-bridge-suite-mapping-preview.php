@@ -126,11 +126,17 @@ final class Nova_Bridge_Suite_Mapping_Preview {
 		if ( ! self::$canvas || (int) get_the_ID() !== self::$canvas['referenceId'] ) { return $content; }
 		// Freeform HTML can sit beside any named block, including just a heading.
 		if ( ! has_blocks( $content ) || self::has_nested_shortcodes( $content ) ) { return $content; }
-		$has_markers = str_contains( $content, '<!-- wp:heading' ) || str_contains( $content, '<!-- wp:paragraph' ) || str_contains( $content, '<!-- wp:image' ) || str_contains( $content, '<!-- wp:button' ) || str_contains( $content, '<!-- wp:themeisle-blocks/' ) || str_contains( $content, '<!-- wp:acf/' );
+		$has_markers = str_contains( $content, '<!-- wp:theme/' ) || str_contains( $content, '<!-- wp:heading' ) || str_contains( $content, '<!-- wp:paragraph' ) || str_contains( $content, '<!-- wp:image' ) || str_contains( $content, '<!-- wp:button' ) || str_contains( $content, '<!-- wp:kadence/' ) || str_contains( $content, '<!-- wp:themeisle-blocks/' ) || str_contains( $content, '<!-- wp:acf/' );
 		$blocks = parse_blocks( $content );
 		if ( $has_markers ) {
 			require_once dirname( __DIR__ ) . '/adapters/gutenberg-otter.php';
-			$blocks = Nova_Mapping_Gutenberg_Otter::preview( $blocks );
+			if ( str_contains( $content, '<!-- wp:kadence/singlebtn' ) ) {
+                add_filter( 'render_block_kadence/singlebtn', [ 'Nova_Mapping_Gutenberg_Kadence', 'preview_button' ], 20, 2 );
+            }
+            foreach ( [ 'theme/hero', 'theme/contact-card' ] as $type ) {
+                add_filter( 'render_block_' . $type, [ Nova_Mapping_Gutenberg_Theme::class, 'preview_media' ], 20, 2 );
+            }
+            $blocks = Nova_Mapping_Gutenberg_Otter::preview( $blocks );
 		}
 		require_once dirname( __DIR__ ) . '/adapters/gutenberg-html.php';
 		return serialize_blocks( Nova_Mapping_Gutenberg_HTML::preview_blocks( $blocks ) );

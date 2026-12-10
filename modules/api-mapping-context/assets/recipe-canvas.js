@@ -105,7 +105,16 @@
 			if ( set && /^(?:\s*https:\/\/[^\s,]+(?:\s+\d+(?:\.\d+)?[wx])?\s*)(?:,\s*https:\/\/[^\s,]+(?:\s+\d+(?:\.\d+)?[wx])?\s*)*$/.test( set ) ) { image.setAttribute( 'srcset', set ); } else if ( /^data:/i.test( image.getAttribute( 'srcset' ) || '' ) ) { image.removeAttribute( 'srcset' ); }
 		} );
 		root.querySelectorAll( lazyBackgrounds.map( function ( name ) { return ':not(img)[' + name + ']'; } ).join( ',' ) ).forEach( function ( element ) {
-			if ( element.closest( excluded ) || element.getAttribute( 'data-nova-static-media' ) === '1' || ( element.style.backgroundImage && element.style.backgroundImage !== 'none' ) ) { return; }
+			if ( element.closest( excluded ) || element.getAttribute( 'data-nova-static-media' ) === '1' ) { return; }
+            // Some lazy loaders reserve space with an empty SVG while their script loads the photo.
+            var background = element.style.backgroundImage || '';
+            if ( background && background !== 'none' ) {
+                var svg = /^url\(\s*(["']?)data:image\/svg\+xml,([^"'()]+)\1\s*\)$/i.exec( background );
+                if ( ! svg ) { return; }
+                try {
+                    if ( ! /^\s*<svg(?:\s+(?:xmlns|viewBox|width|height)\s*=\s*(?:"[^"<>]*"|'[^'<>]*'))*\s*(?:\/\s*>|>\s*<\/svg>)\s*$/i.test( decodeURIComponent( svg[2] ) ) ) { return; }
+                } catch ( error ) { return; }
+            }
 			var source = ''; lazyBackgrounds.some( function ( name ) { source = mediaUrl( element.getAttribute( name ), base ); return !! source; } );
 			if ( ! source || /^data:/i.test( source ) ) { return; }
 			// An empty image layer is sized by the disabled script; paint its sized container instead.
@@ -128,6 +137,17 @@
 			var summary = details.querySelector( 'summary' ); if ( summary ) { summary.setAttribute( 'aria-expanded', 'true' ); }
 		} );
 		function nativeValue( owner, type, control ) { var id = owner.getAttribute( 'data-id' ); if ( ! safeId.test( id || '' ) || unique( scope, '[data-id="' + id + '"]' ) !== owner ) { return null; } return fields.find( function ( item ) { return item.writable && item.locator.strategy === 'elementor' && item.locator.reference_id === config.referenceId && item.locator.node_id === id && item.locator.element_type === type && controlPath( item.locator ) === control; } ); }
+        fields.forEach( function ( item ) {
+            var locator = item.locator;
+            if ( ! locator || locator.strategy !== 'elementor' || locator.reference_id !== config.referenceId ||
+                ! [ 'html', 'code-highlight', 'shortcode' ].includes( locator.element_type ) || controlPath( locator ) || ! safeId.test( locator.node_id ) ) { return; }
+            var owner = unique( scope, '[data-id="' + locator.node_id + '"]' );
+            if ( ! owner || owner.querySelector( '.nrc-widget-placeholder' ) || owner.getBoundingClientRect().height > 2 ) { return; }
+            var placeholder = document.createElement( 'span' );
+            placeholder.className = 'nrc-widget-placeholder';
+            placeholder.textContent = item.label;
+            owner.appendChild( placeholder );
+        } );
 		scope.querySelectorAll( '[data-widget_type="google_maps.default"]' ).forEach( function ( owner ) {
 			var id = owner.getAttribute( 'data-id' ); if ( ! safeId.test( id || '' ) || unique( scope, '[data-id="' + id + '"]' ) !== owner ) { return; }
 			var frame = unique( owner, 'iframe' ), field = nativeValue( owner, 'google_maps', 'address' ), placeholder = unique( owner, '.nrc-map-placeholder' ), address = field ? field.current_value : frame && ( frame.getAttribute( 'title' ) || frame.getAttribute( 'aria-label' ) ) || '';
@@ -152,7 +172,12 @@
 		document.querySelectorAll( '[data-nova-preview-fields]' ).forEach( function ( node ) {
 			node.getAttribute( 'data-nova-preview-fields' ).split( ' ' ).forEach( function ( key ) { add( key, node, null ); } );
 		} );
-		var walker = document.createTreeWalker( document.body, 128 /* SHOW_COMMENT */ ), start;
+		document.querySelectorAll( '[data-nova-preview-image-field]' ).forEach( function ( wrapper ) {
+            var selector = wrapper.classList.contains( 'wp-block-theme-hero' ) ? '.hero__bg img' : '.wp-block-theme-contact-card__media img';
+            var image = unique( wrapper, selector );
+            if ( image ) { add( wrapper.getAttribute( 'data-nova-preview-image-field' ), image, null ); }
+        } );
+        var walker = document.createTreeWalker( document.body, 128 /* SHOW_COMMENT */ ), start;
 		while ( ( start = walker.nextNode() ) ) {
 			var block = /^nova-preview-block:([a-f0-9]{32})$/.exec( start.data );
 			if ( block ) {
@@ -310,6 +335,26 @@
 			}
 			return part ? { node: part, owner: [ 'button','link','background','image' ].includes( locator.part ) ? widget : part, range: textRange, precision: 'field' } : null;
 		}
+        if ( locator.strategy === 'elementor_article' ) {
+            if ( ! safeId.test( locator.node_id ) ) { return null; }
+            var page = unique( document, '[data-elementor-id="' + config.referenceId + '"]' );
+            var article = page && unique( page, '[data-id="' + locator.node_id + '"][data-widget_type="html.default"]' );
+            if ( ! article ) { return null; }
+            var matches = [], expected = normalizeText( locator.sample );
+            if ( ! expected ) { return null; }
+            if ( locator.rich ) {
+                matches = Array.from( article.querySelectorAll( 'p' ) ).filter( function ( p ) { return normalizeText( p.textContent ) === expected; } );
+            } else {
+                var walker = document.createTreeWalker( article, 4 ), textNode;
+                while ( ( textNode = walker.nextNode() ) ) {
+                    if ( ! textNode.parentElement.closest( 'script,style,form,template,noscript,textarea,iframe,code,pre,select' ) && normalizeText( textNode.nodeValue ) === expected ) { matches.push( textNode ); }
+                }
+            }
+            if ( matches.length !== 1 ) { return null; }
+            var hit = matches[0], element = hit.nodeType === 3 ? hit.parentElement : hit;
+            var textRange = document.createRange(); textRange.selectNodeContents( hit );
+            return { node: element, owner: element, range: textRange, precision: 'field', customHtml: true };
+        }
 		if ( locator.strategy === 'embedded_article' ) {
 			var roots = locator.node_id === 'post' ? contentRoots( document ) :
 				( safeId.test( locator.node_id ) ? document.querySelectorAll( '[data-id="' + locator.node_id + '"]' ) : [] );
@@ -382,7 +427,22 @@
         } else if ( strategy === 'elementor' ) {
 			if ( ! safeId.test( id ) ) { return null; }
 			var scope = unique( document, '[data-elementor-id="' + config.referenceId + '"]' ); if ( ! scope ) { return null; }
-			owner = unique( scope, '[data-id="' + id + '"]' ); if ( ! owner ) { return null; }
+			if ( ['e-image', 'e-paragraph', 'e-heading'].includes( locator.element_type ) ) {
+                owner = unique( scope, '[data-interaction-id="' + id + '"]' );
+                if ( ! owner ) { return null; }
+                if ( locator.element_type === 'e-heading' && control === 'title.value' && owner.matches( 'h1,h2,h3,h4,h5,h6,p,span,div' ) ) {
+                    return { node: owner, owner: owner, precision: 'field' };
+                }
+                if ( locator.element_type === 'e-paragraph' && control === 'paragraph.value' && owner.matches( 'p,span' ) ) {
+                    return { node: owner, owner: owner, precision: 'field' };
+                }
+                if ( locator.element_type === 'e-image' && control === 'image.value.src' ) {
+                    var image = owner.matches( 'img' ) ? owner : unique( owner, 'img' );
+                    return image ? { node: image, owner: owner, precision: 'field' } : null;
+                }
+                return null;
+            }
+            owner = unique( scope, '[data-id="' + id + '"]' ); if ( ! owner ) { return null; }
 			var question = locator.element_type === 'nested-accordion' && /^items\.(\d+)\.item_title$/.exec( control );
 			if ( question ) {
 				var titles = Array.from( owner.querySelectorAll( '.e-n-accordion-item-title-text' ) ).filter( function ( title ) { return title.closest( '[data-widget_type="nested-accordion.default"]' ) === owner; } );
@@ -582,7 +642,12 @@
 				document.head.appendChild( qodeStyle );
 			}
 			ready = true; var salientStyle = document.createElement( 'style' ); salientStyle.textContent = '[data-nova-static-slider] .nectar-slider-loading{display:none!important}[data-nova-static-slider],[data-nova-static-slider] .swiper-container,[data-nova-static-slider] .swiper-wrapper{position:relative!important;width:100%!important;transform:none!important;opacity:1!important;visibility:visible!important}[data-nova-static-slider] .swiper-wrapper{height:100%!important}[data-nova-static-slider] .swiper-wrapper>.swiper-slide:not([data-nova-static-slide]){display:none!important}[data-nova-static-slide]{position:relative!important;width:100%!important;height:100%!important;opacity:1!important;visibility:visible!important;transform:none!important}[data-nova-static-slide] .content,[data-nova-static-slide] .content>*{opacity:1!important;visibility:visible!important;transform:none!important}'; document.head.appendChild( salientStyle );
-            var style = document.createElement( 'style' ); style.textContent = '.nrc-transparent-nav,.nrc-transparent-nav *{pointer-events:none!important}::highlight(nova-preview-selection){background:#ead4ff;color:#28103b}.nrc-omitted{opacity:.35!important;outline:2px dashed #b42318!important;outline-offset:2px}' + consent.split( ',' ).map( function ( selector ) { return 'html.nrc-hide-consent ' + selector; } ).join( ',' ) + '{display:none!important;visibility:hidden!important;pointer-events:none!important}html.nrc-consent-present,html.nrc-consent-present body{overflow:auto!important}.nrc-target{cursor:crosshair!important}.nrc-template-button{outline:1px dotted #685876!important;outline-offset:2px}.nrc-discoverable:where(:not(.nrc-protected,.nrc-assigned,.nrc-selected,.nrc-omitted)){outline:1px dashed #8511D9!important;outline-offset:2px}.nrc-target:where(:hover):not(.nrc-selected){outline:2px dashed #8511D9!important;outline-offset:3px}.nrc-assigned{outline:2px solid #2E9E50!important;outline-offset:3px}.nrc-protected{outline-style:dotted!important}.nrc-selected{outline:3px solid #8511D9!important;outline-offset:4px}.nrc-map-placeholder{display:flex;flex-direction:column;align-items:center;justify-content:center;box-sizing:border-box;padding:24px;background:#f0ebf7;border:1px solid #d9c4ee;border-radius:8px;color:#242424;text-align:center;cursor:crosshair}.nrc-map-placeholder strong{font-size:20px}.nrc-map-placeholder p{margin:8px 0;font-size:14px}'; document.head.appendChild( style ); hideConsent(); prepareMedia( document, config, fields );
+            var style = document.createElement( 'style' ); style.textContent = '.nrc-transparent-nav,.nrc-transparent-nav *{pointer-events:none!important}::highlight(nova-preview-selection){background:#ead4ff;color:#28103b}.nrc-omitted{opacity:.35!important;outline:2px dashed #b42318!important;outline-offset:2px}' + consent.split( ',' ).map( function ( selector ) { return 'html.nrc-hide-consent ' + selector; } ).join( ',' ) + '{display:none!important;visibility:hidden!important;pointer-events:none!important}html.nrc-consent-present,html.nrc-consent-present body{overflow:auto!important}.nrc-target{cursor:crosshair!important}.nrc-template-button{outline:1px dotted #685876!important;outline-offset:2px}.nrc-discoverable:where(:not(.nrc-protected,.nrc-assigned,.nrc-selected,.nrc-omitted)){outline:1px dashed #8511D9!important;outline-offset:2px}.nrc-target:where(:hover):not(.nrc-selected){outline:2px dashed #8511D9!important;outline-offset:3px}.nrc-assigned{outline:2px solid #2E9E50!important;outline-offset:3px}.nrc-protected{outline-style:dotted!important}.nrc-selected{outline:3px solid #8511D9!important;outline-offset:4px}.nrc-map-placeholder{display:flex;flex-direction:column;align-items:center;justify-content:center;box-sizing:border-box;padding:24px;background:#f0ebf7;border:1px solid #d9c4ee;border-radius:8px;color:#242424;text-align:center;cursor:crosshair}.nrc-map-placeholder strong{font-size:20px}.nrc-map-placeholder p{margin:8px 0;font-size:14px}';
+            // Site scripts are paused in the canvas. Expose mapped tab and slide contents for selection.
+            style.textContent += '.wp-block-kadence-tabs .kt-tabs-content-wrap > .wp-block-kadence-tab:has([data-nova-preview-fields]){display:block!important;visibility:visible!important}' +
+                '.wp-block-eedee-block-gutenslider:has([data-nova-preview-fields]) .swiper-wrapper{display:block!important;transform:none!important;height:auto!important}' +
+                '.wp-block-eedee-block-gutenslide:has([data-nova-preview-fields]){display:grid!important;visibility:visible!important;position:relative!important;opacity:1!important;transform:none!important;pointer-events:auto!important}';
+            document.head.appendChild( style ); hideConsent(); prepareMedia( document, config, fields );
 			send( 'ready', { limitations: [ 'Site scripts, forms, embedded frames and network requests are disabled in this canvas. It shows the rendered initial state; dynamic components can differ from the live page.' ], viewport: { width: win.innerWidth, height: win.innerHeight } } );
 			if ( win.MutationObserver ) { new win.MutationObserver( function ( changes ) { var significant = changes.some( function ( change ) { if ( change.type !== 'attributes' || change.attributeName !== 'class' ) { return true; } var strip = function ( classes ) { return String( classes || '' ).split( /\s+/ ).filter( function ( name ) { return name && ! name.startsWith( 'nrc-' ); } ).sort().join( ' ' ); }; return strip( change.oldValue ) !== strip( change.target.getAttribute( 'class' ) ); } ); if ( significant ) { schedule(); } } ).observe( document.body, { childList: true, subtree: true, attributes: true, attributeOldValue: true, attributeFilter: [ 'class', 'id', 'style', 'hidden', 'aria-hidden', 'src' ] } ); }
 			if ( win.ResizeObserver ) { new win.ResizeObserver( schedule ).observe( document.body ); }

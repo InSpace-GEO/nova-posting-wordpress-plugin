@@ -1,5 +1,5 @@
 === NOVA WordPress Plugin ===
-Stable tag: 1.13.8
+Stable tag: 1.14.7
 Requires at least: 6.9
 Requires PHP: 8.0
 License: Proprietary
@@ -10,6 +10,37 @@ Map existing layouts and publish NOVA deliveries to WordPress. Includes optional
 Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge Suite before activating the new plugin. Open Settings > NOVA Settings to configure layouts, the connection and optional modules.
 
 == Changelog ==
+
+= 1.14.7 =
+* New installations can receive deliveries using WordPress options when the database account cannot create plugin tables.
+
+= 1.14.6 =
+* Map newly inserted Elementor text widgets and preserve rich text in Atomic Paragraphs.
+* Keep or remove HTML and shortcode widgets or their enclosing sections in fixed layouts.
+* Select the WordPress block body when an example also has Elementor data.
+
+= 1.14.5 =
+* Map content inside supported Gutenberg theme wrappers, individual FAQ questions and attachment images in hero and contact-card blocks.
+
+= 1.14.4 =
+* Map Atomic Heading titles and editorial fields inside Elementor HTML widgets on pages that use Atomic Grid, Div Block and Accordion layouts.
+* Mapped FAQ questions and answers also update uniquely matching FAQPage structured data in the same widget.
+
+= 1.14.3 =
+* Select and highlight Atomic Images and Atomic Paragraphs inside Elementor Flexboxes, map their content, and write the mapped image and paragraph to drafts.
+
+= 1.14.2 =
+* Capture Elementor Flexbox layouts, map supported widgets inside them, and retain the Flexbox when writing a draft.
+
+= 1.14.1 =
+* Fresh fixed-layout captures can map Classic Editor content and supported ACF fields together, including nested rows.
+* The mapping preview restores lazy-loaded background images when the theme uses an empty SVG placeholder.
+
+= 1.14.0 =
+* Map Kadence Advanced Text, button labels and links, tab titles, and image URLs and alt text. The mapping preview exposes fields inside Kadence tabs and Gutenslider slides.
+
+= 1.13.9 =
+* Save fixed categories with a shared Polylang slug and assign the linked term for each post language. Unrelated terms that share the slug still block saving.
 
 = 1.13.8 =
 * Use linked WPML translations for shared Elementor widgets. When a translation is missing, keep the original widget or choose a replacement for that language.

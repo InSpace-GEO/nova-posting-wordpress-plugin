@@ -27,6 +27,25 @@ final class Nova_Bridge_Suite_Recipe_ACF {
         foreach ( $schema as $field ) { if ( $contains( $field, get_field( $field['key'], $id, false ) ) ) { return true; } }
         return false;
     }
+    /** A fixed ACF layout retains the classic body in its native WordPress field. */
+    private static function classic_body( array $blueprint ): ?array {
+        $body = $blueprint['post_content'] ?? '';
+        if ( empty( $blueprint['classic_editor'] ) || empty( $blueprint['fixed_layout'] ) || ! empty( $blueprint['taxonomy'] ) || ! is_string( $body ) ) { return null; }
+        return [ 'target' => '/post_content', 'label' => 'Classic Editor body', 'kind' => 'wysiwyg', 'format' => 'html', 'context' => 'WordPress',
+            'value' => $body, 'sample' => $body, 'writable' => true, 'required' => false ];
+    }
+
+    /** Prefer the combined inventory only when the example can certify a matching creation schema. */
+    public static function has_classic_fields( int $id ): bool {
+        $post = get_post( $id );
+        if ( ! $post || ! self::available() ) { return false; }
+        $design = self::design( $post->post_type, $id, (string) get_page_template_slug( $id ), '', true );
+        if ( is_wp_error( $design ) || empty( $design['blueprint']['classic_editor'] ) ) { return false; }
+        foreach ( $design['fields'] as $field ) {
+            if ( '/post_content' !== $field['target'] && ! empty( $field['writable'] ) ) { return true; }
+        }
+        return false;
+    }
     private static function escape( string $key ): string { return str_replace( [ '~', '/' ], [ '~0', '~1' ], $key ); }
 
     private static function schema( array $field ): array {
@@ -102,6 +121,11 @@ final class Nova_Bridge_Suite_Recipe_ACF {
         }
         $blueprint = [ 'document' => $document, 'schema' => $schema, 'post_type' => $post_type, 'template' => $template, 'schema_hash' => Nova_Bridge_Suite_Recipe_Engine::digest( $new_schema ) ];
         if ( $fixed ) { $blueprint['fixed_layout'] = true; $blueprint['post_content'] = isset( $post ) ? (string) $post->post_content : ''; }
+        if ( $fixed && isset( $post ) && ! $taxonomy && post_type_supports( $post_type, 'editor' )
+            && ! preg_match( '~<!--\s*/?wp:|\[/?[a-zA-Z_][^\]]*\]|<(?:script|iframe|form)\b~i', $post->post_content )
+            && is_callable( [ 'Nova_Bridge_Suite_Recipe_Builders', 'native_carriers' ] ) && ! Nova_Bridge_Suite_Recipe_Builders::native_carriers( $post ) ) {
+            $blueprint['classic_editor'] = true;
+        }
         if ( $taxonomy ) { $blueprint['taxonomy'] = $taxonomy; }
         return [ 'blueprint' => $blueprint ] + self::describe( $blueprint );
     }
@@ -257,6 +281,7 @@ final class Nova_Bridge_Suite_Recipe_ACF {
     }
     public static function describe( array $blueprint ): array {
         $fields = []; $containers = []; self::walk( array_values( $blueprint['schema'] ?? [] ), $blueprint['document'] ?? [], '/document', '', $fields, $containers, 0, ! empty( $blueprint['fixed_layout'] ) );
+        if ( $body = self::classic_body( $blueprint ) ) { array_unshift( $fields, $body ); }
         $budget = 0; $suggested = self::suggest( array_values( $blueprint['schema'] ?? [] ), $blueprint['document'] ?? [], '/document', '/acf', $budget );
         return [ 'fields' => $fields, 'containers' => $containers, 'suggested_bindings' => $suggested['bindings'], 'suggested_regions' => $suggested['regions'], 'sample_content' => [ 'acf' => $suggested['sample'] ],
             'warnings' => [ 'ACF fields use the installed schema. Their visual appearance is provided by your theme. Fixed media and relationship IDs remain in the native template.' ] ];
@@ -350,7 +375,9 @@ final class Nova_Bridge_Suite_Recipe_ACF {
     /** Schema scopes come from the selected native collection, never row-key guesses. */
     private function scope_description( array $native, array $scope = [] ): array {
         $out = [ 'fields' => [], 'containers' => [] ];
-        if ( isset( $native['schema'] ) ) { self::walk( array_values( $native['schema'] ), $native['document'], '/document', '', $out['fields'], $out['containers'], 0, ! empty( $native['fixed_layout'] ) ); return $out; }
+        if ( isset( $native['schema'] ) ) { self::walk( array_values( $native['schema'] ), $native['document'], '/document', '', $out['fields'], $out['containers'], 0, ! empty( $native['fixed_layout'] ) );
+            if ( $body = self::classic_body( $native ) ) { $out['fields'][] = $body; }
+            return $out; }
         $scope = $scope ?: ( $this->prototype_scopes[Nova_Bridge_Suite_Recipe_Engine::digest( $native )] ?? [] );
         foreach ( $native as $index => $row ) { if ( isset( $scope[$index] ) && is_array( $row ) ) { self::walk( $scope[$index], $row, '/' . $index, '', $out['fields'], $out['containers'] ); } }
         return $out;
@@ -517,7 +544,7 @@ final class Nova_Bridge_Suite_Recipe_ACF {
         $render = static function ( $value ) use ( &$render ): string { if ( is_array( $value ) ) { $html = '<dl>'; foreach ( $value as $key => $child ) { if ( 'acf_fc_layout' === $key ) { continue; } $html .= '<dt>' . esc_html( is_int( $key ) ? 'Item ' . ( $key + 1 ) : ucfirst( str_replace( '_', ' ', $key ) ) ) . '</dt><dd>' . $render( $child ) . '</dd>'; } return $html . '</dl>'; } return is_string( $value ) ? wp_kses_post( $value ) : esc_html( (string) $value ); };
         $writer = [ 'meta_all' => $payload ];
         if ( ! empty( $blueprint['fixed_layout'] ) ) { $writer['acf_layout'] = array_diff_key( $blueprint, [ 'document' => true ] ); }
-        return [ 'native_document' => $blueprint['document'], 'writer_payload' => $writer, 'preview_html' => $render( $blueprint['document'] ), 'warnings' => [ 'The preview shows stored field values. Your theme controls the visual layout.' ] ];
+        return [ 'native_document' => $blueprint['document'], 'writer_payload' => $writer, 'preview_html' => ( ! empty( $blueprint['classic_editor'] ) ? wp_kses_post( $blueprint['post_content'] ) : '' ) . $render( $blueprint['document'] ), 'warnings' => [ 'The preview shows stored field values. Your theme controls the visual layout.' ] ];
     }
     public static function write_draft( array $payload, array $post_fields ) {
         if ( ! self::available() ) { return self::error( 'The installed ACF/SCF provider is unavailable.', 503 ); }

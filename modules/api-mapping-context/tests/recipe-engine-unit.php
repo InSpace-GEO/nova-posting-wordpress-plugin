@@ -212,6 +212,15 @@ check( $facade_starter['blueprint']['document'][0]['elements'][0]['settings']['h
 foreach ( [ 'static', 'mixed', 'rules' ] as $mode ) { $decorate = new \ReflectionMethod( 'Nova_Bridge_Suite_Layout_Recipes', 'decorate_design' ); $reviewed = new \ReflectionMethod( 'Nova_Bridge_Suite_Layout_Recipes', 'reviewed' ); if ( PHP_VERSION_ID < 80100 ) { $decorate->setAccessible( true ); $reviewed->setAccessible( true ); } $design = $decorate->invoke( null, 'elementor', $mode, $adapter->starter( $mode ) ); good( $reviewed->invoke( null, [ 'recipe' => $design['recipe_preset'], 'seal' => $design['seal'] ] ), 'Actual server certifies complete Elementor preset in ' . $mode . ' mode' ); good( Engine::compile( $design['recipe_preset'], $design['sample'], 'api-starter-' . $mode ), 'Real controller Elementor preset/sample compiles in ' . $mode . ' mode' ); }
 $corrected_recipe = $design['recipe_preset']; $corrected_recipe['bindings'][0]['format'] = 'text';
 good( $reviewed->invoke( null, [ 'recipe' => $corrected_recipe, 'seal' => $design['seal'] ] ), 'The normal save contract accepts a title format correction without replacing the sealed layout' );
+$flex = [ 'id' => 'flex', 'elType' => 'e-flexbox', 'elements' => [ widget( 'inside', 'heading', [ 'title' => 'Inside Flexbox' ] ) ] ];
+$flex_design = good( $adapter->describe( [ 'document' => [ $flex ] ] ), 'A native Flexbox may omit empty settings' );
+check( $flex_design['blueprint']['document'][0] === $flex && $flex_design['fields'][0]['writable'], 'Capture retains the Flexbox envelope and exposes its heading' );
+bad( $adapter->describe( [ 'document' => [ $flex + [ 'settings' => null ] ] ] ), 'Explicit malformed Flexbox settings remain invalid' );
+$metadata[202] = [ '_elementor_edit_mode' => 'builder', '_elementor_data' => [ $flex + [ 'version' => '0.0' ] ] ];
+$flex_payload = [ 'elementor_data' => [ $flex + [ 'settings' => [] ] ] ];
+good( $adapter->verify_saved( 202, $flex_payload ), 'The native Flexbox serializer omits empty settings and adds the default version' );
+$flex_payload['elementor_data'][0]['settings'] = [ 'tag' => [ '$$type' => 'string', 'value' => 'section' ] ];
+bad( $adapter->verify_saved( 202, $flex_payload ), 'Losing an authored Flexbox setting still fails readback' );
 $dynamic_fields = array_values( array_filter( $captured['fields'], static function ( $field ) { return $field['target'] === '/document/0/elements/2/settings/image/url'; } ) ); check( $dynamic_fields[0]['protected'] === true, 'Dynamic content visibly remains protected in field catalog' );
 $reader_override = array_slice( $native['document'], 0, 1 ); bad( $adapter->capture( 9 ), 'Truncated provider reader cannot claim complete capture' ); unset( $reader_override );
 $permissions = false; bad( $adapter->capture( 9 ), 'Capture requires target edit permission' ); bad( $adapter->write_draft( $result['writer_payload'] ), 'Native draft creation requires create permission' ); $permissions = true;

@@ -51,7 +51,7 @@ final class Nova_Bridge_Suite_Recipe_Visual {
         if ( ! $id ) { return self::error( 'That URL could not be matched to a local content item. Choose an example from the list or use its WordPress item ID.', 404 ); }
         $entity = self::entity( $resource, $id ); return is_wp_error( $entity ) ? $entity : $id;
     }
-    public static function detected_builder( array $resource, int $id ) {
+    public static function detected_builder( array $resource, int $id, bool $fixed_capture = false ) {
         if ( 'taxonomy' === $resource['type'] ) { return 'core'; }
         $detected = method_exists( 'Nova_Bridge_Suite_Recipe_Builders', 'detect_reference' ) ? Nova_Bridge_Suite_Recipe_Builders::detect_reference( $id ) : [];
         if ( is_wp_error( $detected ) ) { return $detected; }
@@ -64,7 +64,7 @@ final class Nova_Bridge_Suite_Recipe_Visual {
         if ( $detected ) { return $detected[0]; }
         $post = get_post( $id );
         if ( $post && function_exists( 'has_blocks' ) && has_blocks( $post->post_content ) ) { return 'gutenberg'; }
-        return class_exists( 'Nova_Bridge_Suite_Recipe_ACF' ) && Nova_Bridge_Suite_Recipe_ACF::has_layout( $id ) ? 'acf' : 'core';
+        return class_exists( 'Nova_Bridge_Suite_Recipe_ACF' ) && ( Nova_Bridge_Suite_Recipe_ACF::has_layout( $id ) || ( $fixed_capture && Nova_Bridge_Suite_Recipe_ACF::has_classic_fields( $id ) ) ) ? 'acf' : 'core';
     }
     private static function capture( array $resource, int $id, string $builder, string $mode, array $declared_fields = [], bool $include_document_settings = true ) {
         if ( 'gutenberg' === $builder ) { return Nova_Bridge_Suite_Recipe_Builders::adapter( $builder )->capture( $id, false ); }
@@ -90,6 +90,7 @@ final class Nova_Bridge_Suite_Recipe_Visual {
             // receipt. Read the same scope until the user captures it again.
             $include_settings = 'elementor' !== $recipe['builder'] || array_key_exists( 'document_settings', $recipe['blueprint'] );
             $current = self::capture( $resource, $source['reference_id'], $recipe['builder'], $recipe['mode'], $recipe['blueprint']['term_fields']['local_declarations'] ?? [], $include_settings );
+            if ( 'acf' === $recipe['builder'] && ! is_wp_error( $current ) && ! isset( $recipe['blueprint']['classic_editor'] ) ) { unset( $current['blueprint']['classic_editor'] ); }
             if ( ! is_wp_error( $current ) && isset( $recipe['blueprint']['theme_presentation'] ) ) {
                 $snapshot = Nova_Bridge_Suite_Theme_Presentation::capture( $source['reference_id'], array_keys( $recipe['blueprint']['theme_presentation']['meta'] ?? [] ) );
                 if ( is_wp_error( $snapshot ) ) { return $snapshot; }

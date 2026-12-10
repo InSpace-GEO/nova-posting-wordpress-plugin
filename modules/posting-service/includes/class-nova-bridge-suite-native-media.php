@@ -32,7 +32,7 @@ final class Nova_Bridge_Suite_Native_Media {
     public static function validate( string $builder, array $payload ) {
         if ( ! array_key_exists( 'nova_media', $payload ) ) { return true; }
         if ( ! is_array( $payload['nova_media'] ) ) { return self::error( 'The native image manifest is invalid.' ); }
-        $featured = false; $targets = []; $shortcode_fields = null; $cornerstone_fields = null; $acf_fields = null;
+        $featured = false; $targets = []; $shortcode_fields = null; $cornerstone_fields = null; $acf_fields = null; $block_fields = null;
         foreach ( $payload['nova_media'] as $target => $entry ) {
             if ( ! is_string( $target ) || ! is_array( $entry ) || ! is_string( $entry['url'] ?? null ) || ( isset( $entry['clear'] ) && ! is_bool( $entry['clear'] ) ) ) { return self::error( 'The native image binding is invalid.' ); }
             if ( ! empty( $entry['clear'] ) ? '' !== $entry['url'] : '' === trim( $entry['url'] ) ) { return self::error( 'The native image binding needs a source URL or an explicit clear instruction.' ); }
@@ -47,6 +47,20 @@ final class Nova_Bridge_Suite_Native_Media {
                 $url_path = self::pointer( $url_target ); $id_path = self::pointer( $id_target ); $test = $payload;
                 if ( ! $url_path || ! $id_path || ! self::place( $test, $url_path, '' ) || ! self::place( $test, $id_path, 0 ) ) { return self::error( 'A native image target no longer belongs to its compiled media control.' ); }
                 $targets[$url_target] = true;
+            } elseif ( 'gutenberg' === $builder && $builder === ( $entry['kind'] ?? '' ) ) {
+                if ( null === $block_fields ) {
+                    $blocks = $payload['gutenberg_media_blocks'] ?? null;
+                    if ( ! is_array( $blocks ) || serialize_blocks( $blocks ) !== ( $payload['native_document'] ?? null ) ) { return self::error( 'The captured image block document has changed.' ); }
+                    $adapter = Nova_Bridge_Suite_Recipe_Builders::adapter( 'gutenberg' );
+                    $block_fields = array_column( $adapter->fields( [ 'document' => $blocks ] ), null, 'target' );
+                }
+                $field = $block_fields[$target] ?? [];
+                if ( empty( $field['writable'] ) || $target !== ( $entry['id_target'] ?? null ) || $target !== ( $field['native_media']['id_target'] ?? null ) ) { return self::error( 'Choose a captured image attachment on a writable theme block.' ); }
+            } elseif ( 'elementor_atomic' === ( $entry['kind'] ?? '' ) && 'elementor' === $builder ) {
+                require_once dirname( __DIR__, 2 ) . '/api-mapping-context/includes/class-nova-bridge-suite-elementor-atomic.php';
+                if ( $target !== ( $entry['id_target'] ?? null ) || ! Nova_Bridge_Suite_Elementor_Atomic::is_image_target( [ 'document' => $payload['elementor_data'] ?? [] ], $target ) ) {
+                    return self::error( 'Choose a captured Atomic Image source.' );
+                }
             } elseif ( 'acf' === $builder && 'acf' === ( $entry['kind'] ?? '' ) ) {
                 if ( null === $acf_fields ) {
                     require_once dirname( __DIR__, 2 ) . '/api-mapping-context/includes/class-nova-bridge-suite-recipe-acf.php';
@@ -123,6 +137,19 @@ final class Nova_Bridge_Suite_Native_Media {
                     if ( ! is_string( $url ) || '' === $url ) { return self::error( 'The retained native image has no readable attachment URL.' ); }
                 }
                 if ( 'featured' === $entry['kind'] ) { $result['featured'] = $id; }
+                elseif ( 'gutenberg' === $entry['kind'] ) {
+                    $document = [ 'document' => $result['payload']['gutenberg_media_blocks'] ];
+                    Nova_Bridge_Suite_Recipe_Engine::put( $document, $entry['id_target'], $id );
+                    $result['payload']['gutenberg_media_blocks'] = $document['document'];
+                }
+                elseif ( 'elementor_atomic' === $entry['kind'] ) {
+                    $document = [ 'document' => $result['payload']['elementor_data'] ];
+                    $src = Nova_Bridge_Suite_Recipe_Engine::get( $document, $entry['id_target'] );
+                    $src['value']['id'] = $id ? [ '$$type' => 'image-attachment-id', 'value' => $id ] : null;
+                    $src['value']['url'] = null;
+                    Nova_Bridge_Suite_Recipe_Engine::put( $document, $entry['id_target'], $id ? $src : null );
+                    $result['payload']['elementor_data'] = $document['document'];
+                }
                 elseif ( 'acf' === $entry['kind'] ) {
                     $document = [ 'document' => $result['payload']['meta_all']['acf'] ];
                     Nova_Bridge_Suite_Recipe_Engine::put( $document, $entry['id_target'], $id );
@@ -162,6 +189,10 @@ final class Nova_Bridge_Suite_Native_Media {
                 else { self::place( $result['payload'], self::pointer( $entry['url_target'] ), $url ); self::place( $result['payload'], self::pointer( $entry['id_target'] ), $id ); }
             }
         } catch ( Throwable $error ) { return self::error( 'The native image result is not yet verified. Recover this same operation before continuing.' ); }
+        if ( 'gutenberg' === $builder && in_array( 'gutenberg', array_column( $manifest, 'kind' ), true ) ) {
+            $result['payload']['native_document'] = serialize_blocks( $result['payload']['gutenberg_media_blocks'] );
+            unset( $result['payload']['gutenberg_media_blocks'] );
+        }
         if ( in_array( $builder, [ 'wpbakery', 'avada' ], true ) && is_array( $result['payload'][ $builder . '_document' ] ?? null ) && function_exists( 'nova_mapping_wpb_compact_to_shortcodes' ) ) {
             $result['payload']['layout']['raw_shortcodes'] = nova_mapping_wpb_compact_to_shortcodes( $result['payload'][ $builder . '_document' ] );
         }

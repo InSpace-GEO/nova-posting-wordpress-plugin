@@ -84,6 +84,18 @@ final class Nova_WordPress_Fixed_Terms {
         finally { do_action( 'wpml_switch_language', $current ); }
     }
 
+    /** A shared slug is unambiguous only when every match belongs to one Polylang translation group. */
+    private static function matches_one_term_group( array $matches, string $taxonomy, string $slug ): bool {
+        if ( ! $matches || $matches[0]->slug !== $slug ) { return false; }
+        if ( count( $matches ) === 1 ) { return true; }
+        if ( ! function_exists( 'pll_is_translated_taxonomy' ) || ! pll_is_translated_taxonomy( $taxonomy ) ) { return false; }
+        $members = array_map( 'intval', pll_get_term_translations( $matches[0]->term_id ) );
+        foreach ( $matches as $match ) {
+            if ( $match->slug !== $slug || ! in_array( (int) $match->term_id, $members, true ) ) { return false; }
+        }
+        return true;
+    }
+
     public static function validate( $rules ): void {
         if ( ! is_array( $rules ) || array_values( $rules ) !== $rules || count( $rules ) > 250 ) { throw new InvalidArgumentException( 'Choose up to 250 fixed terms per layout.' ); }
         foreach ( $rules as $rule ) {
@@ -119,9 +131,9 @@ final class Nova_WordPress_Fixed_Terms {
             $selected = $all ? array_merge( ...array_values( $scopes ) ) : ( $scopes[$locale] ?? $scopes['*'] ?? [] );
             foreach ( $selected as $rule ) {
                 $slug = $rule['slug'];
-                $matches = self::all_language_terms( [ 'taxonomy' => $taxonomy, 'slug' => $slug, 'hide_empty' => false, 'number' => 2, 'lang' => '' ] );
+                $matches = self::all_language_terms( [ 'taxonomy' => $taxonomy, 'slug' => $slug, 'hide_empty' => false, 'lang' => '' ] );
                 if ( is_wp_error( $matches ) ) { return $matches; }
-                if ( count( $matches ) !== 1 || $matches[0]->slug !== $slug ) { return new WP_Error( 'fixed_term_missing', 'A selected slug must identify exactly one term in its taxonomy. Review the saved mapping.' ); }
+                if ( ! self::matches_one_term_group( $matches, $taxonomy, $slug ) ) { return new WP_Error( 'fixed_term_missing', 'A selected slug must identify one term or one linked translation group in its taxonomy. Review the saved mapping.' ); }
                 $id = (int) $matches[0]->term_id;
                 $code = $native_code;
                 if ( ! $all && ! $code && '' === $locale ) {
