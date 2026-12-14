@@ -40,6 +40,8 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
         return null !== $alternate && self::digest( $alternate ) === $expected;
     }
     private static function same_native_state( array $state, array $expected ): bool {
+        // A pre-upgrade plan may have captured the editor's transient document.
+        unset( $expected['theme_presentation']['meta']['_crdt_document'] );
         if ( $state === $expected ) { return true; }
         $alternate = self::alternate_empty_settings( $state );
         return null !== $alternate && $alternate === $expected;
@@ -563,7 +565,15 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
     private static function verify_record( array $plan, array $record ): array {
         if ( isset( $plan['custom_fields'] ) ) { self::checked( Nova_Bridge_Suite_Stored_Custom_Fields::finish( $plan, (int) $record['post_id'], [], false ) ); }
         $state = self::check_content( $plan, (int) $record['post_id'] ); self::check_url( $plan, (int) $record['post_id'] );
-        if ( ! self::native_digest_matches( $state, $record['native_digest'] ?? '' ) || $state['status'] !== $plan['desired_status'] ) { self::fail( 'human_changed', 'The generated page changed after its verified save.' ); }
+        $digest = $record['native_digest'] ?? '';
+        $matches = self::native_digest_matches( $state, $digest );
+        if ( ! $matches && isset( $state['theme_presentation'], $plan['payload']['theme_presentation']['meta']['_crdt_document'] ) ) {
+            // Older commits verified this exact entry before hashing it. Reconstruct only
+            // that portion of the old hash from the sealed plan, never from another post.
+            $state['theme_presentation']['meta']['_crdt_document'] = $plan['payload']['theme_presentation']['meta']['_crdt_document'];
+            $matches = self::native_digest_matches( $state, $digest );
+        }
+        if ( ! $matches || $state['status'] !== $plan['desired_status'] ) { self::fail( 'human_changed', 'The generated page changed after its verified save.' ); }
         return self::result( $record );
     }
     public static function recover( array $plan, string $operation ) {

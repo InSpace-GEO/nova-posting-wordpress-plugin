@@ -146,4 +146,35 @@ $cpt_id = $old_cpt['template_id']; $client->routes = [ [ 'page_type' => 'service
 $client->defaults['service'] = $cpt_id;
 $client->race = true; $failed = sync_route( $client, $connection, $page );
 check( $failed['code'] === 'stale_revision' && $client->defaults['service'] === $cpt_id, 'A compare-and-swap race leaves the previous selection intact and the new layout unconfirmed.' );
+// A multilingual Pages fallback has no single public prefix. Its existing approval stays usable.
+$GLOBALS['wpdb']->rows = $initial;
+$client = new Routing_Test_Client( $connection );
+$client->routes = [ $auto = [ 'page_type' => 'service', 'path_prefix' => '/en/services/', 'installation_path' => '/', 'template_id' => $other_id ] ];
+update_option( 'nova_owned_routes_' . Nova_WordPress_Environment::identity( $connection ), [ 'managed' => [ 'service:/en/services/' => $auto ] ] );
+function has_filter( $hook ) { return ! empty( $GLOBALS['language_directories'] ); }
+function apply_filters( $hook, $value, ...$args ) {
+    if ( 'wpml_active_languages' === $hook ) { return [ 'en' => [ 'default_locale' => 'en_US' ] ]; }
+    return 'wpml_permalink' === $hook ? 'https://wordpress.example/en/' : $value;
+}
+$language_directories = true;
+$fallback = sync_route( $client, $connection, $page );
+check( $fallback['default_selected'] && $client->routes === [ $auto ], 'A default can still be saved beside known automatic language routes.' );
+check( sync_route( $client, $connection, $page )['verified'], 'Resaving this fallback retains its approval.' );
+$client->routes[0]['template_id'] = $fallback['template_id'];
+check( sync_route( $client, $connection, $page )['code'] === 'nova_stored_recipe_route_unknown', 'An edited rule cannot borrow the automatic route exception.' );
+$language_directories = false;
+$GLOBALS['wpdb']->rows = $initial;
+update_option( 'permalink_structure', '/news/%postname%/' );
+$client = new Routing_Test_Client( $connection );
+$posts = route_recipe( $record, 'post', 9 );
+$first_posts = sync_route( $client, $connection, $posts );
+$client->routes = [ $auto ];
+update_option( 'nova_owned_routes_' . Nova_WordPress_Environment::identity( $connection ), [ 'managed' => [ 'service:/en/services/' => $auto ] ] );
+$before = $client->mutations;
+check( sync_route( $client, $connection, $posts )['default_selected'] && $client->defaults['service'] === $first_posts['template_id'] && $before === $client->mutations, 'An automatic route alone never demotes an existing prefixed Posts default.' );
+$client->defaults['service'] = $auto['template_id'];
+$conflict = sync_route( $client, $connection, $posts );
+check( $conflict['default_replacement']['template_id'] === $auto['template_id'] && $client->mutations === $before, 'An automatic default still requires explicit confirmation before replacement.' );
+$confirmed = stored_ok( stored_sync( $client, $connection, '', $conflict['default_replacement'] ) )['posting_sync'];
+check( $confirmed['default_selected'] && $client->routes === [ $auto ] && $client->defaults['service'] === $first_posts['template_id'], 'Approving the fallback keeps the original automatic prefix intact.' );
 echo "PASS saved layout URL routes for Pages and CPTs in both orders, upgrade and conflict cases.\n";

@@ -88,6 +88,14 @@ The single-original providers support mapped WordPress and Gutenberg content and
 
 TranslatePress stores identical source strings in a shared dictionary. NOVA leaves conflicting manual translations and entries known to be used by another post untouched. TranslatePress may not have recorded a page it has never rendered; use a distinct source string when the same text needs different translations on different pages.
 
+### Automatic Blog and Service destinations
+
+When you enable the optional Blog or Service module, NOVA uses its registered permalink base to route new content. For example, Informative URLs under **/blog/** can use Blog while other Informative articles use Posts. Service URLs under **/services/** can use the Service module while other Service content uses Pages. Give each Blog destination a distinct base.
+
+An individual URL assignment takes priority. Explicit routes keep their scope. The plugin preserves your content-type defaults. When you change a base or disable a module, it removes only routes it created and can still identify. Existing installations pick up the routes on a connected request without resaving layouts. Deliveries already prepared with an earlier template keep it.
+
+Use fixed pretty permalinks. The plugin reads installed language directories and WPML's translated post type bases. Language domains sharing a path must use the same destination. Dynamic paths, conflicting bases and Polylang Pro bases that may be translated require explicit routing. For dictionary translations, automatic language routes use the registered base under each language home.
+
 ### Mapping custom fields
 
 In step 1, select every **NOVA content type** that should use the layout. Service and Category can share one template that creates normal WordPress pages; Category does not require WooCommerce. Distinct destination URL routes still apply per content type. Removing a type detaches this template's routing for future deliveries; retained revisions continue to handle their already queued deliveries. Install the same plugin version on installations that share exported layouts with multiple content types.

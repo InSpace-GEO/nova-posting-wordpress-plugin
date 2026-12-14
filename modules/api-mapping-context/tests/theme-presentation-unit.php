@@ -58,6 +58,7 @@ foreach ( [ '_edit_lock', '_elementor_css', 'private_api_key', 'seo_title', 'sou
 $nonpresentation_keys = [ '_seopress_titles_title', '_seopress_titles_desc', '_seopress_redirections_enabled', '_seopress_redirections_value', '_seopress_pro_rich_snippets_type', '_acf_changed', '_genesis_title', '_genesis_description', 'footnotes', 'schema_type', 'redirections_enabled', 'og_title', 'twitter_description' ];
 foreach ( $nonpresentation_keys as $key ) { $registrations[''][$key] = registration(); }
 $registrations['']['_genesis_layout'] = registration();
+$registrations['']['_crdt_document'] = registration();
 $meta = [ 10 => [
     'ast-site-content-layout' => 'full-width-container', 'astra-migrate-meta-layouts' => 'set', 'site-content-style' => 'unboxed',
     'site-sidebar-layout' => 'no-sidebar', 'site-post-title' => 'disabled', 'theme-transparent-header-meta' => 'enabled', 'ast-banner-title-visibility' => '',
@@ -65,6 +66,10 @@ $meta = [ 10 => [
     'not_registered_layout' => 'no-schema',
 ] ];
 $inventory = good( Theme::candidates( 10 ), 'Discover globally registered Astra fields.' );
+check( ! isset( $inventory['fields']['_crdt_document'] ), 'The editor collaboration document is never a presentation choice.' );
+$old_inventory = $inventory;
+$old_inventory['fields']['_crdt_document'] = [ 'schema' => [ 'type' => 'string' ], 'present' => true, 'value' => 'example' ];
+check( is_wp_error( Theme::select( $old_inventory, [ '_crdt_document' ] ) ), 'A cached edit form cannot select editor state.' );
 $defaults = array_keys( array_filter( $inventory['fields'], static fn( $item ) => $item['template_setting'] ) );
 $manual_keys = [ 'business_reference', 'background_story', 'header_copy', 'image_credit' ];
 check( ! array_intersect( $manual_keys, $defaults ) && in_array( 'site-content-layout', $defaults, true ) && in_array( '_genesis_layout', $defaults, true ), 'Only recognizable, authorized presentation controls default on, including inherited settings.' );
@@ -87,6 +92,27 @@ check( $meta[20]['ast-site-content-layout'] === 'full-width-container' && $meta[
 check( ! isset( $meta[20]['site-content-layout'] ) && $meta[20]['astra-migrate-meta-layouts'] === 'set', 'Explicit absence removes a stale target legacy override.' );
 check( $meta[20]['_elementor_data'] === 'new filled document' && $meta[20]['business_reference'] === 'target-only', 'Content and unselected metadata stay untouched.' );
 good( Theme::verify( 20, $snapshot ), 'Readback verifies selected values.' );
+$legacy = $snapshot;
+$legacy['meta']['_crdt_document'] = $old_inventory['fields']['_crdt_document'];
+$meta[20]['_crdt_document'] = 'another document';
+$denied = [ '_crdt_document' ]; $writes_before = $writes;
+foreach ( [ registration(), registration( 'boolean' ), null ] as $definition ) {
+    $registrations['']['_crdt_document'] = $definition;
+    foreach ( [ $legacy['meta']['_crdt_document'], [ 'schema' => [ 'type' => 'string' ], 'present' => false ] ] as $editor ) {
+        $copy = $legacy; $copy['meta']['_crdt_document'] = $editor;
+        good( Theme::apply( 20, $copy ), 'An old layout works across changes to the collaboration registration.' );
+        check( $writes === $writes_before && $meta[20]['_crdt_document'] === 'another document', 'Never overwrite or clear the target editor state.' );
+        check( Theme::native_state( 20, $copy ) === Theme::native_state( 20, $snapshot ), 'Only layout metadata participates in comparison.' );
+    }
+}
+$denied = []; unset( $registrations['']['_crdt_document'] );
+$only = $legacy; $only['meta'] = [ '_crdt_document' => $legacy['meta']['_crdt_document'] ];
+good( Theme::apply( 20, $only ), 'A collaboration-only selection is harmless.' );
+$sidebar = $registrations['']['site-sidebar-layout']; unset( $registrations['']['site-sidebar-layout'] );
+check( is_wp_error( Theme::apply( 20, $legacy ) ) && $writes === $writes_before, 'Missing real layout metadata still blocks the entire save.' );
+$registrations['']['site-sidebar-layout'] = $sidebar;
+unset( $only['meta']['_crdt_document']['value'] );
+check( is_wp_error( Theme::apply( 20, $only ) ), 'Malformed historical selections still fail validation.' );
 $writes_before = $writes; good( Theme::apply( 20, $snapshot ), 'Repeated apply succeeds.' ); check( $writes_before === $writes, 'Repeated apply performs no writes.' );
 $before = good( Theme::native_state( 20, $snapshot ), 'Read ownership state.' ); $meta[20]['site-content-style'] = 'boxed';
 check( $before !== Theme::native_state( 20, $snapshot ) && is_wp_error( Theme::verify( 20, $snapshot ) ), 'Human layout changes are detectable.' );

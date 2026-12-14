@@ -51,13 +51,63 @@ final class Document_Presentation {
         return true;
     }
     /** Some provider control defaults call get_the_ID(); restore the original global even on failure. */
-    public static function with_post( $id, callable $callback ) {
+    public static function with_post( $id, callable $callback, array $expected = [], bool $saving = false ) {
         $previous_exists = array_key_exists( 'post', $GLOBALS ); $previous = $GLOBALS['post'] ?? null;
         $post = get_post( $id ); if ( ! $post || ! current_user_can( 'edit_post', $id ) ) { return self::error( 'The Elementor page cannot be inspected with this permission.' ); }
         $GLOBALS['post'] = $post;
-        try { return $callback(); }
+        try { return self::with_astra_controls( $post, $expected, $callback, $saving ); }
         catch ( \Throwable $e ) { return self::error( 'Elementor could not read document presentation settings.' ); }
         finally { if ( $previous_exists ) { $GLOBALS['post'] = $previous; } else { unset( $GLOBALS['post'] ); } }
+    }
+    /** Recent Astra versions attach their Elementor controls only on editor requests.
+     * Restore the native callbacks for the specific document an older layout expects. */
+    private static function with_astra_controls( $post, array $expected, callable $callback, bool $saving ) {
+        if ( ! array_key_exists( 'ast-site-content-layout', $expected ) || ! class_exists( '\Astra_Elementor_Editor_Settings', false )
+            || 'astra' !== get_template() || ! is_callable( [ '\Astra_Elementor_Editor_Settings', 'get_excluded_post_types' ] )
+            || apply_filters( 'astra_disable_elementor_editor_meta_settings', false )
+            || in_array( $post->post_type, \Astra_Elementor_Editor_Settings::get_excluded_post_types(), true ) ) { return $callback(); }
+        $astra = \Astra_Elementor_Editor_Settings::get_instance();
+        $controls = 'elementor/documents/register_controls';
+        $save = 'elementor/document/after_save';
+        if ( ! is_callable( [ $astra, 'register_document_controls' ] ) || ! is_callable( [ $astra, 'sync_save_settings' ] )
+            || false !== has_action( $controls, [ $astra, 'register_document_controls' ] )
+            || false !== has_action( $save, [ $astra, 'sync_save_settings' ] ) ) { return $callback(); }
+
+        $target = static function ( $document ) use ( $post ) {
+            return $document instanceof \Elementor\Core\DocumentTypes\PageBase && (int) $document->get_id() === (int) $post->ID;
+        };
+        $stack = null;
+        $register = static function ( $document ) use ( $target, $astra, &$stack ) {
+            if ( ! $target( $document ) ) { return; }
+            $stack = $document;
+            $astra->register_document_controls( $document );
+        };
+        $sync = static function ( $document ) use ( $target, $astra, $expected ) {
+            if ( ! $target( $document ) ) { return; }
+            if ( array_key_exists( 'hide_title', $expected ) ) { $astra->sync_save_settings( $document ); return; }
+            // Astra also syncs a missing hide_title as "show title". An older
+            // document without that control has no authority over this switch.
+            // Explicit theme metadata is applied separately after Elementor saves.
+            $preserve_title = static function ( $check, $id, $key ) use ( $document ) {
+                return 'site-post-title' === $key && (int) $id === (int) $document->get_id() ? false : $check;
+            };
+            add_filter( 'delete_post_metadata', $preserve_title, 10, 3 );
+            add_filter( 'update_post_metadata', $preserve_title, 10, 3 );
+            try { $astra->sync_save_settings( $document ); }
+            finally {
+                remove_filter( 'delete_post_metadata', $preserve_title, 10 );
+                remove_filter( 'update_post_metadata', $preserve_title, 10 );
+            }
+        };
+        add_action( $controls, $register, 20 );
+        if ( $saving ) { add_action( $save, $sync ); }
+        try { return $callback(); }
+        finally {
+            remove_action( $controls, $register, 20 );
+            if ( $saving ) { remove_action( $save, $sync ); }
+            // Elementor caches control defaults beyond the lifetime of the document.
+            if ( $stack ) { \Elementor\Plugin::instance()->controls_manager->delete_stack( $stack ); }
+        }
     }
     private static function document( $id ) {
         if ( ! class_exists( '\\Elementor\\Plugin' ) ) { return self::error( 'Elementor is unavailable.' ); }
@@ -75,7 +125,7 @@ final class Document_Presentation {
         return $instance instanceof \Elementor\Base_Data_Control;
     }
     /** Freeze registered values and safe stored literals without depending on the source page later. */
-    public static function capture( $id ) {
+    public static function capture( $id, array $expected = [] ) {
         return self::with_post( $id, static function () use ( $id ) {
             $parts = self::document( $id ); if ( is_wp_error( $parts ) ) { return $parts; }
             [ $document, $manager ] = $parts; $controls = $document->get_controls(); $settings = $document->get_settings();
@@ -110,7 +160,7 @@ final class Document_Presentation {
             }
             if ( $retained ) { $result[self::RETAINED] = $retained; }
             $valid = self::validate( $result ); return is_wp_error( $valid ) ? $valid : $result;
-        } );
+        }, $expected );
     }
     /** Require all frozen controls to exist in the active provider before any native save. */
     public static function assert_supported( $id, $settings ) {
@@ -122,7 +172,7 @@ final class Document_Presentation {
             foreach ( $settings as $key => $_ ) { if ( in_array( $key, [ '__globals__', self::RETAINED ], true ) ) { continue; } if ( ! isset( $controls[$key] ) || ! self::is_data_control( $controls[$key], $manager ) ) { return self::error( 'A saved document presentation control is no longer registered: ' . $key ); } }
             foreach ( $settings[self::RETAINED] ?? [] as $key => $_ ) { if ( '__globals__' !== $key && array_key_exists( $key, $controls ) ) { return self::error( 'A retained Elementor setting is now a registered control; capture the reference page again: ' . $key ); } }
             return true;
-        } );
+        }, $settings );
     }
     /** Flatten the snapshot for native hooks, without persisting our provenance marker. */
     public static function native_settings( array $settings ) {
@@ -197,7 +247,7 @@ final class Document_Presentation {
                 }
             }
             return $selected;
-        } );
+        }, $expected );
     }
     public static function verify( $id, $expected ) {
         $actual = self::read_selected( $id, $expected ); if ( is_wp_error( $actual ) ) { return $actual; }
