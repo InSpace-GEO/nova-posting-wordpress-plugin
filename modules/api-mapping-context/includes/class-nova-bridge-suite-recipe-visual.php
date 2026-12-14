@@ -66,11 +66,11 @@ final class Nova_Bridge_Suite_Recipe_Visual {
         if ( $post && function_exists( 'has_blocks' ) && has_blocks( $post->post_content ) ) { return 'gutenberg'; }
         return class_exists( 'Nova_Bridge_Suite_Recipe_ACF' ) && ( Nova_Bridge_Suite_Recipe_ACF::has_layout( $id ) || ( $fixed_capture && Nova_Bridge_Suite_Recipe_ACF::has_classic_fields( $id ) ) ) ? 'acf' : 'core';
     }
-    private static function capture( array $resource, int $id, string $builder, string $mode, array $declared_fields = [], bool $include_document_settings = true ) {
+    private static function capture( array $resource, int $id, string $builder, string $mode, array $declared_fields = [], bool $include_document_settings = true, array $expected_settings = [] ) {
         if ( 'gutenberg' === $builder ) { return Nova_Bridge_Suite_Recipe_Builders::adapter( $builder )->capture( $id, false ); }
         if ( 'core' === $builder ) { return Nova_Bridge_Suite_Recipe_Core::design( $resource, $id, $mode, $declared_fields ); }
         if ( 'acf' === $builder ) { return Nova_Bridge_Suite_Recipe_ACF::design( $resource['post_type'] ?? '', $id, 'taxonomy' === $resource['type'] ? '' : (string) get_page_template_slug( $id ), $resource['taxonomy'] ?? '', 'static' === $mode ); }
-        return Nova_Bridge_Suite_Recipe_Builders::capture( $builder, $id, $include_document_settings );
+        return Nova_Bridge_Suite_Recipe_Builders::capture( $builder, $id, $include_document_settings, $expected_settings );
     }
     private static function source( array $resource, int $id, string $builder, array $blueprint ) {
         $entity = self::entity( $resource, $id ); if ( is_wp_error( $entity ) ) { return $entity; }
@@ -89,7 +89,8 @@ final class Nova_Bridge_Suite_Recipe_Visual {
             // An older signed recipe did not include document controls in its
             // receipt. Read the same scope until the user captures it again.
             $include_settings = 'elementor' !== $recipe['builder'] || array_key_exists( 'document_settings', $recipe['blueprint'] );
-            $current = self::capture( $resource, $source['reference_id'], $recipe['builder'], $recipe['mode'], $recipe['blueprint']['term_fields']['local_declarations'] ?? [], $include_settings );
+            $expected_settings = 'elementor' === $recipe['builder'] ? $recipe['blueprint']['document_settings'] ?? [] : [];
+            $current = self::capture( $resource, $source['reference_id'], $recipe['builder'], $recipe['mode'], $recipe['blueprint']['term_fields']['local_declarations'] ?? [], $include_settings, $expected_settings );
             if ( 'acf' === $recipe['builder'] && ! is_wp_error( $current ) && ! isset( $recipe['blueprint']['classic_editor'] ) ) { unset( $current['blueprint']['classic_editor'] ); }
             $expected = $recipe['blueprint'];
             if ( ! is_wp_error( $current ) && isset( $expected['theme_presentation'] ) ) {

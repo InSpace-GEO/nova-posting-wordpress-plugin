@@ -414,8 +414,8 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
         $create = $provider && $type && current_user_can( $type->cap->create_posts ?? $type->cap->edit_posts ) && current_user_can( $type->cap->edit_posts );
         return [ 'id' => 'elementor', 'builder' => 'elementor', 'provider' => 'elementor', 'version' => defined( 'ELEMENTOR_VERSION' ) ? (string) ELEMENTOR_VERSION : '', 'available' => $provider, 'source_free' => true, 'modes' => [ 'static', 'mixed', 'rules' ], 'capture' => $provider, 'starter' => $provider, 'draft' => $create, 'create' => $create, 'preview' => true, 'native_prototypes' => true, 'responsive_projection' => true, 'reason' => $provider ? '' : 'Enable Elementor before creating a native test draft.', 'warnings' => [] ];
     }
-    public function capture( int $id, bool $include_document_settings = true ) {
-        return $this->safe( function () use ( $id, $include_document_settings ) {
+    public function capture( int $id, bool $include_document_settings = true, array $expected_settings = [] ) {
+        return $this->safe( function () use ( $id, $include_document_settings, $expected_settings ) {
             if ( ! current_user_can( 'edit_post', $id ) || ! class_exists( '\NOVA_Mapping_Elementor\Elementor_Service' ) ) { return $this->error( 'An editable native Elementor example and the Elementor runtime are required.' ); }
             $post = get_post( $id ); if ( ! $post || 'builder' !== get_post_meta( $id, '_elementor_edit_mode', true ) ) { return $this->error( 'The example does not have an unambiguous active Elementor document.' ); }
             $service = new \NOVA_Mapping_Elementor\Elementor_Service(); $payload = $service->get_page_payload( $id, [ 'include_document' => true, 'include_fields' => false, 'include_element_map' => false ] ); if ( is_wp_error( $payload ) ) { return $payload; }
@@ -427,7 +427,7 @@ final class Nova_Bridge_Suite_Recipe_Elementor {
             if ( ! is_array( $stored ) || Nova_Bridge_Suite_Recipe_Engine::digest( $stored ) !== Nova_Bridge_Suite_Recipe_Engine::digest( $payload['document'] ?? null ) ) { return $this->error( 'The provider reader did not return the complete stored native tree.' ); }
             $blueprint = [ 'document' => $stored ]; if ( metadata_exists( 'post', $id, '_elementor_page_settings' ) ) { $blueprint['meta'] = get_post_meta( $id, '_elementor_page_settings', true ); } $blueprint['template'] = (string) get_page_template_slug( $id );
             $theme = Nova_Bridge_Suite_Theme_Presentation::capture( $id ); if ( is_wp_error( $theme ) ) { return $theme; } if ( null !== $theme ) { $blueprint['theme_presentation'] = $theme; }
-            if ( $include_document_settings ) { $settings = \NOVA_Mapping_Elementor\Document_Presentation::capture( $id ); if ( is_wp_error( $settings ) ) { return $settings; } $blueprint['document_settings'] = $settings; }
+            if ( $include_document_settings ) { $settings = \NOVA_Mapping_Elementor\Document_Presentation::capture( $id, $expected_settings ); if ( is_wp_error( $settings ) ) { return $settings; } $blueprint['document_settings'] = $settings; }
             return $this->describe( $blueprint );
         } );
     }

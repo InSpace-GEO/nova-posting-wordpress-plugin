@@ -514,7 +514,7 @@ class Elementor_Service {
 					$elementor_document->set_is_built_with_elementor( true );
 					$save_data = array( 'elements' => $document );
 					if ( null !== $document_settings ) { $save_data['settings'] = Document_Presentation::native_settings( $document_settings ); }
-					$save_result = null === $document_settings ? $elementor_document->save( $save_data ) : Document_Presentation::with_post( $post_id, static function () use ( $elementor_document, $save_data ) { return $elementor_document->save( $save_data ); } );
+					$save_result = null === $document_settings ? $elementor_document->save( $save_data ) : Document_Presentation::with_post( $post_id, static function () use ( $elementor_document, $save_data ) { return $elementor_document->save( $save_data ); }, $document_settings, true );
 					if ( is_wp_error( $save_result ) ) { $failure_reason = 'elementor_save_exception'; $failure_detail = $save_result->get_error_message(); }
 				}
 			}

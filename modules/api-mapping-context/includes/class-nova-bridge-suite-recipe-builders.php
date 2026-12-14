@@ -54,10 +54,10 @@ final class Nova_Bridge_Suite_Recipe_Builders {
         return $result;
     }
 
-    public static function capture( string $builder, int $post_id, bool $include_document_settings = true ) {
+    public static function capture( string $builder, int $post_id, bool $include_document_settings = true, array $expected_settings = [] ) {
         $adapter = self::adapter( $builder );
         if ( is_wp_error( $adapter ) ) { return $adapter; }
-        return 'elementor' === $builder ? $adapter->capture( $post_id, $include_document_settings ) : $adapter->capture( $post_id );
+        return 'elementor' === $builder ? $adapter->capture( $post_id, $include_document_settings, $expected_settings ) : $adapter->capture( $post_id );
     }
 
     /** Inspect the example's current editor, without mistaking retained inactive documents for it. */
