@@ -128,7 +128,7 @@
 		var recipe = design.recipe_preset ? copy( design.recipe_preset ) : { format: 'nova-layout-recipe/v1', builder: design.builder, blueprint: copy( design.blueprint ), bindings: [], regions: [] };
 		recipe.format = 'nova-layout-recipe/v1'; recipe.builder = design.builder; recipe.blueprint = copy( design.blueprint ); recipe.mode = mode === 'article' ? 'static' : mode; recipe.bindings = recipe.bindings || []; recipe.regions = [ 'static', 'article' ].includes( mode ) ? [] : recipe.regions || []; return recipe;
 	}
-	function storedPresentationKeys( design ) { return Object.keys( design.blueprint.theme_presentation && design.blueprint.theme_presentation.meta || {} ).sort(); }
+	function storedPresentationKeys( design ) { return Object.keys( design.blueprint.theme_presentation && design.blueprint.theme_presentation.meta || {} ).filter( function ( key ) { return key !== '_crdt_document'; } ).sort(); }
 	function setPresentationKeys( design, keys ) {
 		var selected = keys.slice().sort();
 		if ( same( selected, storedPresentationKeys( design ) ) ) { delete design.pendingPresentationKeys; }

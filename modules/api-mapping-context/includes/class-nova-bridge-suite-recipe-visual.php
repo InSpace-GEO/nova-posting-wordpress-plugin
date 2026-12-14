@@ -91,15 +91,19 @@ final class Nova_Bridge_Suite_Recipe_Visual {
             $include_settings = 'elementor' !== $recipe['builder'] || array_key_exists( 'document_settings', $recipe['blueprint'] );
             $current = self::capture( $resource, $source['reference_id'], $recipe['builder'], $recipe['mode'], $recipe['blueprint']['term_fields']['local_declarations'] ?? [], $include_settings );
             if ( 'acf' === $recipe['builder'] && ! is_wp_error( $current ) && ! isset( $recipe['blueprint']['classic_editor'] ) ) { unset( $current['blueprint']['classic_editor'] ); }
-            if ( ! is_wp_error( $current ) && isset( $recipe['blueprint']['theme_presentation'] ) ) {
-                $snapshot = Nova_Bridge_Suite_Theme_Presentation::capture( $source['reference_id'], array_keys( $recipe['blueprint']['theme_presentation']['meta'] ?? [] ) );
+            $expected = $recipe['blueprint'];
+            if ( ! is_wp_error( $current ) && isset( $expected['theme_presentation'] ) ) {
+                // Authenticate the full receipt above. Compare only settings that a layout can still own.
+                $keys = Nova_Bridge_Suite_Theme_Presentation::layout_meta( $expected['theme_presentation']['meta'] ?? [] );
+                if ( $keys ) { $expected['theme_presentation']['meta'] = $keys; }
+                else { unset( $expected['theme_presentation'] ); }
+                $snapshot = Nova_Bridge_Suite_Theme_Presentation::capture( $source['reference_id'], array_keys( $keys ) );
                 if ( is_wp_error( $snapshot ) ) { return $snapshot; }
                 if ( null !== $snapshot ) { $current['blueprint']['theme_presentation'] = $snapshot; }
             }
             // A selected UX Block is frozen independently of its reusable source.
             // Compare the original page's links/structure without re-reading those blocks;
             // the signed receipt above still authenticates the complete captured snapshot.
-            $expected = $recipe['blueprint'];
             if ( 'elementor' === $recipe['builder'] ) { $expected = Nova_Bridge_Suite_Elementor_Reusable::linked_blueprint( $expected ); }
             if ( 'gutenberg' === $recipe['builder'] ) {
                 $expected['document'] = Nova_Mapping_Gutenberg_HTML::source_blocks( $expected['document'] );

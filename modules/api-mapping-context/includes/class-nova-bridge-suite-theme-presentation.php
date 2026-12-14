@@ -10,6 +10,13 @@ final class Nova_Bridge_Suite_Theme_Presentation {
     private static function family(): string { return function_exists( 'get_template' ) ? (string) get_template() : ''; }
     private static function registrations( string $type ): array { return function_exists( 'get_registered_meta_keys' ) ? array_merge( (array) get_registered_meta_keys( 'post' ), (array) get_registered_meta_keys( 'post', $type ) ) : []; }
 
+    /** The block editor owns its collaboration document. Keep older signed snapshots
+     * intact for validation, but never read, copy or clear this per-post state. */
+    public static function layout_meta( array $meta ): array {
+        unset( $meta['_crdt_document'] );
+        return $meta;
+    }
+
     /** An underscore alone is not sensitive: themes also register protected layout fields. */
     private static function safe_key( $key ): bool {
         return is_string( $key ) && preg_match( '/^[a-zA-Z_][a-zA-Z0-9_-]{0,190}$/D', $key )
@@ -120,7 +127,7 @@ final class Nova_Bridge_Suite_Theme_Presentation {
         $theme = self::family();
         if ( ! $type || ! $theme || ! current_user_can( 'edit_post', $id ) ) { return self::error( 'An editable example page and active theme are required to inspect its presentation settings.' ); }
         $fields = [];
-        foreach ( self::registrations( $type ) as $key => $registration ) {
+        foreach ( self::layout_meta( self::registrations( $type ) ) as $key => $registration ) {
             if ( count( $fields ) >= self::MAX_FIELDS ) { break; }
             if ( ! self::safe_key( $key ) || ! is_array( $registration ) || ! Nova_WordPress_Meta_Permission::can_edit( 'post', $id, $key ) || ! ( $schema = self::schema( $registration ) ) || ! ( $entry = self::entry( $id, $key, $schema ) ) ) { continue; }
             $label = $registration['label'] ?? $registration['description'] ?? '';
@@ -133,6 +140,7 @@ final class Nova_Bridge_Suite_Theme_Presentation {
     /** Caller must verify the inventory's capture seal before accepting a UI selection. */
     public static function select( array $inventory, array $selected_keys ) {
         if ( ( $inventory['format'] ?? '' ) !== self::CANDIDATES_FORMAT || ! is_array( $inventory['fields'] ?? null ) || count( $selected_keys ) > self::MAX_FIELDS ) { return self::error( 'Read the example presentation settings again before selecting them.' ); }
+        $inventory['fields'] = self::layout_meta( $inventory['fields'] );
         $meta = [];
         foreach ( $selected_keys as $key ) {
             if ( ! self::safe_key( $key ) || ! isset( $inventory['fields'][$key] ) || isset( $meta[$key] ) ) { return self::error( 'Select each registered setting only once from the captured example.' ); }
@@ -164,7 +172,7 @@ final class Nova_Bridge_Suite_Theme_Presentation {
         $valid = self::validate( $snapshot ); if ( is_wp_error( $valid ) ) { return $valid; }
         if ( self::family() !== $snapshot['theme'] ) { return self::error( 'The active theme changed. Read and save the layout design again.' ); }
         $registrations = self::registrations( $snapshot['post_type'] );
-        foreach ( $snapshot['meta'] as $key => $entry ) { if ( ! isset( $registrations[$key] ) || self::schema( $registrations[$key] ) !== $entry['schema'] ) { return self::error( 'The registered setting ' . $key . ' changed. Read and save the layout design again.' ); } }
+        foreach ( self::layout_meta( $snapshot['meta'] ) as $key => $entry ) { if ( ! isset( $registrations[$key] ) || self::schema( $registrations[$key] ) !== $entry['schema'] ) { return self::error( 'The registered setting ' . $key . ' changed. Read and save the layout design again.' ); } }
         return true;
     }
 
@@ -172,7 +180,7 @@ final class Nova_Bridge_Suite_Theme_Presentation {
         $valid = self::assert_current( $snapshot ); if ( is_wp_error( $valid ) ) { return $valid; }
         if ( $id <= 0 || get_post_type( $id ) !== $snapshot['post_type'] || ! current_user_can( 'edit_post', $id ) ) { return self::error( 'The selected presentation belongs to another page type or cannot be inspected.' ); }
         $actual = $snapshot; $actual['meta'] = [];
-        foreach ( $snapshot['meta'] as $key => $entry ) {
+        foreach ( self::layout_meta( $snapshot['meta'] ) as $key => $entry ) {
             if ( ! Nova_WordPress_Meta_Permission::can_edit( 'post', $id, $key ) ) { return self::error( 'The publishing actor cannot access the selected setting ' . $key . '.' ); }
             $stored = self::entry( $id, $key, $entry['schema'] ); if ( ! $stored ) { return self::error( 'The current setting ' . $key . ' is not valid for its schema.' ); } $actual['meta'][$key] = $stored;
         }
@@ -181,16 +189,17 @@ final class Nova_Bridge_Suite_Theme_Presentation {
 
     public static function verify( int $id, array $snapshot ) {
         $actual = self::native_state( $id, $snapshot ); if ( is_wp_error( $actual ) ) { return $actual; }
-        foreach ( $snapshot['meta'] as $key => $entry ) { $stored = $actual['meta'][$key]; if ( $entry['present'] !== $stored['present'] || ( $entry['present'] && $entry['value'] !== $stored['value'] ) ) { return self::error( 'The saved presentation differs at ' . $key . '.' ); } } return true;
+        foreach ( $actual['meta'] as $key => $stored ) { $entry = $snapshot['meta'][$key]; if ( $entry['present'] !== $stored['present'] || ( $entry['present'] && $entry['value'] !== $stored['value'] ) ) { return self::error( 'The saved presentation differs at ' . $key . '.' ); } } return true;
     }
 
     /** Apply only selected fixed fields, after the builder's native save hooks. */
     public static function apply( int $id, array $snapshot ) {
         $actual = self::native_state( $id, $snapshot ); if ( is_wp_error( $actual ) ) { return $actual; }
-        foreach ( $snapshot['meta'] as $key => $entry ) {
+        $settings = self::layout_meta( $snapshot['meta'] );
+        foreach ( $settings as $key => $entry ) {
             if ( $entry['present'] && function_exists( 'sanitize_meta' ) && self::normalized( sanitize_meta( $key, $entry['value'], 'post', $snapshot['post_type'] ), $entry['schema'] ) !== $entry['value'] ) { return self::error( 'The provider no longer accepts the captured setting ' . $key . '.' ); }
         }
-        foreach ( $snapshot['meta'] as $key => $entry ) { $stored = $actual['meta'][$key]; if ( $entry['present'] ) { if ( ! $stored['present'] || $entry['value'] !== $stored['value'] ) { update_post_meta( $id, $key, wp_slash( $entry['value'] ) ); } } elseif ( $stored['present'] ) { delete_post_meta( $id, $key ); } }
+        foreach ( $settings as $key => $entry ) { $stored = $actual['meta'][$key]; if ( $entry['present'] ) { if ( ! $stored['present'] || $entry['value'] !== $stored['value'] ) { update_post_meta( $id, $key, wp_slash( $entry['value'] ) ); } } elseif ( $stored['present'] ) { delete_post_meta( $id, $key ); } }
         return self::verify( $id, $snapshot );
     }
 }

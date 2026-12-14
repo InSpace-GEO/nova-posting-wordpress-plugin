@@ -134,6 +134,23 @@ $selected_base = $selected['blueprint']; unset( $selected_base['theme_presentati
 check( $selected_base === $design['blueprint'], 'Selection changed native content, styling or template.' );
 check( $selected['source_reference']['native_digest'] !== $design['source_reference']['native_digest'] && $selected['source_receipt'] !== $design['source_receipt'], 'The selected snapshot was not included in provenance.' );
 $resource = Nova_Bridge_Suite_Document_Mapping::resources()[0];
+// An older signed layout can contain collaboration metadata alone or with real settings.
+foreach ( [ true, false ] as $only_editor ) {
+    $prior = $selected['recipe_preset'];
+    if ( $only_editor ) { $prior['blueprint']['theme_presentation']['meta'] = []; }
+    $prior['blueprint']['theme_presentation']['meta']['_crdt_document'] = [ 'present' => false, 'schema' => [ 'type' => 'string' ] ];
+    $preview = selection( $selected, [] );
+    $preview['source_reference']['native_digest'] = Nova_Bridge_Suite_Recipe_Engine::digest( $prior['blueprint'] );
+    $preview['source_receipt'] = ( new ReflectionMethod( Nova_Bridge_Suite_Recipe_Visual::class, 'receipt' ) )->invoke( null, $preview['source_reference'] );
+    check( ! is_wp_error( Nova_Bridge_Suite_Recipe_Visual::validate_source( $preview, $prior, $resource ) ), 'Editor registration loss does not invalidate a signed example.' );
+    if ( ! $only_editor ) {
+        $post_meta[11]['header-overlay'] = '0';
+        check( is_wp_error( Nova_Bridge_Suite_Recipe_Visual::validate_source( $preview, $prior, $resource ) ), 'A real presentation change still makes a saved example stale.' );
+        $post_meta[11] = $initial_meta[11];
+    }
+    unset( $prior['blueprint']['theme_presentation']['meta']['_crdt_document'] );
+    check( is_wp_error( Nova_Bridge_Suite_Recipe_Visual::validate_source( $preview, $prior, $resource ) ), 'The source receipt still authenticates the complete original design.' );
+}
 $source = Nova_Bridge_Suite_Recipe_Visual::validate_source( selection( $selected, [] ), $selected['recipe_preset'], $resource );
 check( ! is_wp_error( $source ) && $source['reference_id'] === 11, 'A freshly selected snapshot failed normal save provenance.' );
 $cleared = data( route( 'presentation', selection( $selected, [] ) ) );
