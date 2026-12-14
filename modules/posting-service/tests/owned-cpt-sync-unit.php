@@ -23,13 +23,14 @@ function sanitize_text_field( $text ) { return trim( $text ); }
 require __DIR__ . '/../../api-mapping-context/includes/class-nova-bridge-suite-mapping-drafts.php';
 require __DIR__ . '/../includes/class-nova-bridge-suite-writing-adapter.php';
 class Nova_Bridge_Suite_Posting_Client {
-    public static $seed_defaults = []; public static $instances = [];
+    public static $seed_defaults = []; public static $instances = []; public static $seed_routes = null;
     public $defaults = []; public $revision = 1; public $writes = []; public $site = '11111111-1111-4111-8111-111111111111';
     public function __construct( $connection = [] ) { $this->defaults = self::$seed_defaults; self::$instances[] = $this; }
     public function connection_error() { return true; } public function site_id() { return $this->site; }
     public function site_request( $method, $path, $body = [], $headers = [] ) {
         if ( $method === 'PUT' ) { $this->writes[] = [$body, $headers]; if ( ($headers['If-Match'] ?? '') !== '"' . $this->revision . '"' ) { return new WP_Error( 'conflict', 'Stale ETag' ); } $this->defaults = $body['defaults']; ++$this->revision; }
-        return [ 'status' => 200, 'body' => [ 'defaults' => $this->defaults, 'revision' => $this->revision ], 'etag' => '"' . $this->revision . '"' ];
+        if ( null !== self::$seed_routes && 'PUT' === $method && isset( $body['routes'] ) ) { self::$seed_routes = $body['routes']; }
+        return [ 'status' => 200, 'body' => [ 'defaults' => $this->defaults, 'revision' => $this->revision ] + ( null === self::$seed_routes ? [] : [ 'routes' => self::$seed_routes ] ), 'etag' => '"' . $this->revision . '"' ];
     }
 }
 class Nova_Bridge_Suite_Mapping_Sync {

@@ -242,6 +242,28 @@ final class Nova_Bridge_Suite_Stored_Layout_Language {
             ( in_array( self::locale( $first ), $aliases, true ) && in_array( self::locale( $second ), $aliases, true ) );
     }
 
+    /** Use the same language homes as native creation, including translated static front pages. */
+    public static function routing_languages() {
+        $provider = self::provider();
+        if ( 'core' !== $provider ) { return self::languages( $provider ); }
+        // Dictionary translations share the source CPT. Use provider URLs, never assume
+        // that a language code is also its public directory.
+        if ( class_exists( 'TRP_Translate_Press' ) ) {
+            $codes = Nova_WordPress_TranslatePress::settings()['publish-languages'] ?? [];
+        } elseif ( function_exists( 'weglot_get_service' ) || defined( 'WEGLOT_VERSION' ) ) {
+            $codes = array_column( Nova_WordPress_Weglot::catalog()['languages'] ?? [], 'code' );
+        } elseif ( Nova_WordPress_GTranslate::active() ) {
+            $codes = array_column( Nova_WordPress_GTranslate::catalog()['languages'] ?? [], 'code' );
+        } else {
+            return [ [ 'code' => '', 'home' => get_option( 'home' ) ] ];
+        }
+        $languages = [];
+        foreach ( $codes as $code ) {
+            $languages[] = [ 'code' => $code, 'home' => Nova_Bridge_Suite_Translation_Writer::language_home( $code ) ];
+        }
+        return $languages;
+    }
+
     /** A site's registered permastruct can be shared when its native languages use the same path and CPT base. */
     public static function same_route_for_languages( string $post_type, string $base ): bool {
         $provider = self::provider();

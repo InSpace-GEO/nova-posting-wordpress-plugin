@@ -3,6 +3,7 @@
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 require_once __DIR__ . '/class-nova-wordpress-environment.php';
 require_once __DIR__ . '/class-nova-bridge-suite-shared-layouts.php';
+require_once __DIR__ . '/class-nova-bridge-suite-owned-cpt-routes.php';
 
 final class Nova_Bridge_Suite_Owned_CPT_Sync {
     public static function bootstrap(): void { add_action( 'wp_loaded', [ __CLASS__, 'guarded_refresh' ], 100 ); }
@@ -12,7 +13,7 @@ final class Nova_Bridge_Suite_Owned_CPT_Sync {
         Nova_Bridge_Suite_Posting_Connection::authoring( [ __CLASS__, 'refresh' ] );
     }
 
-    /** Refresh only when a live native profile changes; no polling cron is required. */
+    /** Field revisions and URL routes can change independently. Neither needs a polling cron. */
     public static function refresh(): void {
         if ( ! class_exists( 'Nova_Bridge_Suite_Posting_Settings' ) || ! function_exists( 'rest_get_server' ) ) { return; }
         $connection = Nova_Bridge_Suite_Posting_Settings::connection();
@@ -25,25 +26,36 @@ final class Nova_Bridge_Suite_Owned_CPT_Sync {
             // A content-type default cannot choose safely between multiple native blog CPTs.
             foreach ( $blogs as $blog_type ) { $types[ $blog_type ] = [ 'page_type' => 'informative', 'select_default' => 1 === count( $blogs ) ]; }
         }
+        $profiles = [];
         foreach ( $types as $post_type => $policy ) {
             $page_type = $policy['page_type']; $select_default = $policy['select_default'];
             $built = self::build( $post_type, $page_type );
             if ( is_wp_error( $built ) ) { continue; }
             $marker = 'nova_owned_cpt_refresh_' . hash( 'sha256', $connection['site_id'] . ':' . ( $connection['base_url'] ?? '' ) . ':' . $post_type . ':' . $page_type );
             $revision = $built['draft']['revision'] . ( $select_default ? ':default' : ':unselected' ); $last = get_option( $marker, [] );
-            if ( is_array( $last ) && ( $last['revision'] ?? '' ) === $revision && ( in_array( $last['status'] ?? '', [ 'synced', 'unselected' ], true ) || (int) ( $last['retry_after'] ?? 0 ) > time() ) ) { continue; }
+            if ( is_array( $last ) && ( $last['revision'] ?? '' ) === $revision ) {
+                if ( in_array( $last['status'] ?? '', [ 'synced', 'unselected' ], true )
+                    && Nova_Bridge_Suite_Posting_Protocol::uuid( $last['template_id'] ?? null ) && is_int( $last['template_revision'] ?? null ) ) {
+                    $profiles[$post_type] = $last['template_id'];
+                    continue;
+                }
+                if ( (int) ( $last['retry_after'] ?? 0 ) > time() ) { continue; }
+            }
             $result = self::synchronize( $connection, $post_type, $page_type, null, $select_default );
             if ( is_wp_error( $result ) && 'nova_owned_cpt_default_conflict' === $result->get_error_code() ) {
-                // Keep the existing default and make our profile available to an explicit URL binding.
+                // Keep the existing default. URL routes are reconciled together after provisioning.
                 $result = self::synchronize( $connection, $post_type, $page_type, null, false );
             }
             if ( is_wp_error( $result ) ) {
                 update_option( $marker, [ 'revision' => $revision, 'status' => 'failed', 'retry_after' => time() + 300, 'code' => $result->get_error_code() ], false );
                 error_log( 'NOVA owned CPT synchronization failed: ' . $post_type . ' ' . $result->get_error_code() );
             } else {
+                $profiles[$post_type] = $result['template_id'];
                 update_option( $marker, [ 'revision' => $revision, 'status' => ! empty( $result['default_selected'] ) ? 'synced' : 'unselected', 'template_id' => $result['template_id'], 'template_revision' => $result['template_revision'] ], false );
             }
         }
+        // A changed permalink or module list need not change any field revision.
+        Nova_Bridge_Suite_Owned_CPT_Routes::refresh( $connection, $types, $profiles );
     }
     private static function error( string $code, string $message ): WP_Error { return new WP_Error( 'nova_owned_cpt_' . $code, $message, [ 'status' => 409 ] ); }
     private static function json( $value ): string { return Nova_Bridge_Suite_Writing_Adapter::canonical_json( $value ); }
@@ -150,7 +162,7 @@ final class Nova_Bridge_Suite_Owned_CPT_Sync {
         return [ 'draft' => $draft, 'local' => $local ];
     }
 
-    private static function defaults( $reply ) {
+    public static function defaults( $reply ) {
         if ( is_wp_error( $reply ) ) { return $reply; }
         $body = $reply['body'] ?? [];
         if ( 200 !== ( $reply['status'] ?? 0 ) || ! is_array( $body['defaults'] ?? null ) || ! is_int( $body['revision'] ?? null ) || $body['revision'] < 1 || ( $reply['etag'] ?? '' ) !== '"' . $body['revision'] . '"' ) { return self::error( 'defaults', 'Posting service returned invalid template defaults or revision.' ); }

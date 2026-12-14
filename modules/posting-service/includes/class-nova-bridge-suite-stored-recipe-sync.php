@@ -3,6 +3,7 @@
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 require_once dirname( __DIR__, 2 ) . '/api-mapping-context/includes/class-nova-bridge-suite-layout-page-types.php';
 require_once __DIR__ . '/class-nova-bridge-suite-layout-url-routes.php';
+require_once __DIR__ . '/class-nova-bridge-suite-owned-cpt-routes.php';
 
 final class Nova_Bridge_Suite_Stored_Recipe_Sync {
     private static function error( string $code, string $message ): WP_Error { return new WP_Error( 'nova_stored_recipe_' . $code, $message, [ 'status' => 409 ] ); }
@@ -35,7 +36,7 @@ final class Nova_Bridge_Suite_Stored_Recipe_Sync {
     }
 
     /** Plan before creating/updating remote templates. The final UUID is filled after local writer approval. */
-    private static function route_plan( $client, array $record, array $reply, array $defaults, ?string $previous_id, ?array $replace, ?string $confirmed_prefix, string $type ) {
+    private static function route_plan( $client, array $record, array $reply, array $defaults, ?string $previous_id, ?array $replace, ?string $confirmed_prefix, string $type, array $connection ) {
         $body = $reply['body']; $selected = $defaults[$type] ?? null; $modern = array_key_exists( 'routes', $body );
         $routes = $modern ? Nova_Bridge_Suite_Layout_URL_Routes::index( $body['routes'] ) : [];
         if ( is_wp_error( $routes ) ) { return $routes; }
@@ -46,7 +47,13 @@ final class Nova_Bridge_Suite_Stored_Recipe_Sync {
         $same_destination = $owner && $selector && $owner['resource_id'] === $record['resource_id'] && $owner['installation_path'] === $selector['installation_path'];
         // Keep an installation's original single default until there are two destinations to distinguish.
         $has_type_routes = in_array( $type, array_column( $routes, 'page_type' ), true );
-        $multiple = $has_type_routes || ( $selected && $selected !== $previous_id && ! $same_destination );
+        // Adding only automatic routes should leave the normal default workflow intact.
+        // A multilingual fallback may have no single selector. Still require confirmation
+        // to replace another default and keep the conflict check for an identical prefix.
+        $fallback = $has_type_routes && ! isset( $routes[$type . ':' . $prefix] )
+            && Nova_Bridge_Suite_Owned_CPT_Routes::only_managed( $connection, $routes, $type );
+        $multiple = ( $has_type_routes && ! $fallback )
+            || ( $selected && $selected !== $previous_id && ! $same_destination && ( ! $fallback || $owner ) );
         $scoped = $modern && $multiple && null !== $prefix && '/' !== $prefix;
         $migration = null;
         if ( null !== $replace && ( $replace['page_type'] !== $type || $replace['template_id'] !== $selected || $replace['defaults_revision'] !== $body['revision'] || $scoped ) ) { return self::default_conflict( $type, $selected, $body['revision'] ); }
@@ -77,6 +84,7 @@ final class Nova_Bridge_Suite_Stored_Recipe_Sync {
         }
         foreach ( $routes as $key => $row ) {
             if ( $row['page_type'] !== $type ) { continue; }
+            if ( $fallback ) { continue; }
             if ( null === $prefix ) { return self::error( 'route_unknown', 'WordPress cannot verify a fixed permalink base alongside existing ' . $type . ' URL routes. The current routing was kept.' ); }
             if ( $row['template_id'] === $previous_id && $row['path_prefix'] === $confirmed_prefix && $row['path_prefix'] !== $prefix && ( $row['installation_path'] ?? null ) === $selector['installation_path'] ) { unset( $routes[$key] ); }
         }
@@ -148,7 +156,7 @@ final class Nova_Bridge_Suite_Stored_Recipe_Sync {
         if ( $modern ) { $planning['body']['routes'] = array_values( $initial_routes ); }
         $selectors = []; $migrations = [];
         foreach ( $types as $type ) {
-            $plan = self::route_plan( $client, $record, $planning, $planning_defaults, $previous_id, $replacements[$type] ?? null, $confirmed_prefixes[$type] ?? ( $type === $page_type ? $confirmed_prefix : null ), $type );
+            $plan = self::route_plan( $client, $record, $planning, $planning_defaults, $previous_id, $replacements[$type] ?? null, $confirmed_prefixes[$type] ?? ( $type === $page_type ? $confirmed_prefix : null ), $type, $connection );
             if ( is_wp_error( $plan ) ) { return $plan; }
             $selectors[$type] = $plan['selector'];
             if ( $plan['migration'] ) { $migrations[] = $plan['migration'] + [ 'page_type' => $type ]; }
