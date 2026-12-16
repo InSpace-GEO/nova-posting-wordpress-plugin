@@ -9,6 +9,19 @@ final class Nova_Mapping_Gutenberg_Kadence {
         $html = $block['innerHTML'];
         $controls = [];
         switch ( $block['blockName'] ) {
+            case 'kadence/pane':
+                $title = Nova_Mapping_Gutenberg_Otter::element( $html, 'kt-blocks-accordion-title', 'SPAN' );
+                if ( ! $title ) { break; }
+                $markup = substr( $html, $title['body'], $title['end'] - $title['body'] );
+                if ( Nova_Mapping_Gutenberg_Otter::dynamic( $markup ) ) { break; }
+                // Keep formatting around a single text run, but mark the whole title in preview.
+                if ( preg_match( '~\A((?:\s*<(?:strong|b|em|i|a|span)\b[^>]*>)+)([^<>]+)((?:</(?:strong|b|em|i|a|span)>\s*)+)\z~i', $markup, $run ) ) {
+                    $title['body'] += strlen( $run[1] );
+                    $title['end'] -= strlen( $run[3] );
+                }
+                $controls['/innerHTML'] = [ 'element' => $title, 'kind' => 'question', 'format' => 'text',
+                    'value' => html_entity_decode( strip_tags( $markup ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ];
+                break;
             case 'kadence/advancedheading':
                 $element = Nova_Mapping_Gutenberg_Otter::element( $html, 'wp-block-kadence-advancedheading' );
                 if ( ! $element || ! in_array( $element['tag'], [ 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'P', 'DIV', 'SPAN' ], true ) ) { break; }
@@ -89,6 +102,63 @@ final class Nova_Mapping_Gutenberg_Kadence {
         }
         if ( 'html' === $format && 'P' === $control['element']['tag'] && preg_match( '~^\s*<p>(.*?)</p>\s*$~isD', $value, $match ) ) { $value = $match[1]; }
         return Nova_Mapping_Gutenberg_Otter::bind( $block, '/innerHTML', $control, $format, $value );
+    }
+
+    /** Reconcile saved counts and selectors only when a repeat changes the pane list. */
+    public static function resize_accordion( array $block ) {
+        $count = count( $block['innerBlocks'] );
+        $block['attrs']['paneCount'] = $count;
+        self::sync_markup( $block, "kt-accordion-has-$count-panes" );
+        $seen = [];
+        foreach ( $block['innerBlocks'] as $index => &$pane ) {
+            if ( 'kadence/pane' !== ( $pane['blockName'] ?? '' ) ) {
+                return new WP_Error( 'nova_recipe_kadence_pane', 'Repeat only Kadence panes inside an accordion.', [ 'status' => 422 ] );
+            }
+            $pane['attrs']['id'] = $index + 1;
+            self::unique_ids( $pane, $seen, $block['attrs']['uniqueID'] ?? '' );
+        }
+        return $block;
+    }
+
+    private static function unique_ids( array &$node, array &$seen, string $scope ): void {
+        $id = $node['attrs']['uniqueID'] ?? '';
+        $old = '';
+        if ( is_string( $id ) && '' !== $id && str_starts_with( $node['blockName'] ?? '', 'kadence/' ) ) {
+            if ( isset( $seen[$id] ) ) {
+                $old = $id;
+                $hash = hash( 'sha256', "$scope:$id:" . count( $seen ) );
+                $id = '_' . substr( $hash, 0, 6 ) . '-' . substr( $hash, 6, 2 );
+                $node['attrs']['uniqueID'] = $id;
+            }
+            $seen[$id] = true;
+        }
+        $ordinal = 'kadence/pane' === $node['blockName'] && isset( $node['attrs']['id'] ) ? 'kt-accordion-pane-' . $node['attrs']['id'] : '';
+        if ( $old || $ordinal ) { self::sync_markup( $node, $ordinal, $old ); }
+        foreach ( $node['innerBlocks'] as &$child ) { self::unique_ids( $child, $seen, $scope ); }
+    }
+
+    private static function sync_markup( array &$node, string $ordinal, string $old = '' ): void {
+        foreach ( $node['innerContent'] as &$chunk ) {
+            if ( ! is_string( $chunk ) ) { continue; }
+            $tags = new WP_HTML_Tag_Processor( $chunk );
+            while ( $tags->next_tag() ) {
+                foreach ( $tags->class_list() as $class ) {
+                    if ( $ordinal && preg_match( '/^kt-accordion-(?:has-\d+-panes|pane-\d+)$/', $class ) ) {
+                        $tags->remove_class( $class );
+                        $tags->add_class( $ordinal );
+                    } elseif ( $old && preg_match( '/^k[tb]-/', $class ) && str_ends_with( $class, $old ) ) {
+                        $tags->remove_class( $class );
+                        $tags->add_class( substr( $class, 0, -strlen( $old ) ) . $node['attrs']['uniqueID'] );
+                    }
+                }
+                $data = $tags->get_attribute( 'data-kb-block' );
+                if ( $old && is_string( $data ) && str_ends_with( $data, $old ) ) {
+                    $tags->set_attribute( 'data-kb-block', substr( $data, 0, -strlen( $old ) ) . $node['attrs']['uniqueID'] );
+                }
+            }
+            $chunk = $tags->get_updated_html();
+        }
+        $node['innerHTML'] = implode( '', array_filter( $node['innerContent'], 'is_string' ) );
     }
 
     public static function preview_button( string $html, array $block ): string {
