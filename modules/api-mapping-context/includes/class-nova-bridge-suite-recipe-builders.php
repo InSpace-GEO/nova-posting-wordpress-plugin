@@ -503,7 +503,7 @@ final class Nova_Bridge_Suite_Recipe_Native_Adapter {
     }
 
     private function structural( string $tag ): bool {
-        if ( 'gutenberg' === $this->builder ) { return in_array( $tag, [ 'core/group', 'core/columns', 'core/column', 'core/cover', 'core/buttons', 'core/details', 'core/list' ], true ) || in_array( $tag, [ 'kadence/rowlayout', 'kadence/column', 'kadence/advancedbtn', 'kadence/tabs', 'kadence/tab', 'eedee/block-gutenslider', 'eedee/block-gutenslide' ], true ) || Nova_Mapping_Gutenberg_Theme::wrapper( $tag ) || Nova_Mapping_Gutenberg_Otter::structural( $tag ); }
+        if ( 'gutenberg' === $this->builder ) { return in_array( $tag, [ 'core/group', 'core/columns', 'core/column', 'core/cover', 'core/buttons', 'core/details', 'core/list' ], true ) || in_array( $tag, [ 'kadence/rowlayout', 'kadence/column', 'kadence/advancedbtn', 'kadence/tabs', 'kadence/tab', 'kadence/accordion', 'kadence/pane', 'eedee/block-gutenslider', 'eedee/block-gutenslide' ], true ) || Nova_Mapping_Gutenberg_Theme::wrapper( $tag ) || Nova_Mapping_Gutenberg_Otter::structural( $tag ); }
         if ( 'divi5' === $this->builder ) { return in_array( $tag, [ 'divi/placeholder', 'divi/section', 'divi/row', 'divi/row-inner', 'divi/column', 'divi/column-inner', 'divi/group', 'divi/accordion' ], true ); }
         if ( 'wpbakery' === $this->builder ) { return in_array( $tag, [ 'vc_row', 'vc_column', 'vc_row_inner', 'vc_column_inner', 'vc_tta_accordion', 'vc_tta_section', 'vc_tta_tabs', 'vc_tta_tour' ], true ); }
         if ( 'avada' === $this->builder ) { return in_array( $tag, [ 'fusion_builder_container', 'fusion_builder_row', 'fusion_builder_column', 'fusion_accordion', 'fusion_tabs' ], true ); }
@@ -519,7 +519,7 @@ final class Nova_Bridge_Suite_Recipe_Native_Adapter {
             'vc_column' => 'Column', 'vc_column_inner' => 'Column', 'fusion_builder_column' => 'Column', 'et_pb_column' => 'Column', 'divi/column' => 'Column', 'column' => 'Column', 'core/column' => 'Column',
             'fusion_builder_container' => 'Section', 'et_pb_section' => 'Section', 'divi/section' => 'Section', 'EssentialElements\\Section' => 'Section',
             'core/group' => 'Content group', 'divi/group' => 'Content group', 'EssentialElements\\Div' => 'Content group', 'divi/placeholder' => 'Layout', 'root' => 'Layout',
-            'vc_tta_accordion' => 'FAQ', 'fusion_accordion' => 'FAQ', 'et_pb_accordion' => 'FAQ', 'divi/accordion' => 'FAQ', 'core/details' => 'FAQ item', 'vc_tta_section' => 'FAQ item', 'fusion_toggle' => 'FAQ item', 'et_pb_accordion_item' => 'FAQ item', 'divi/accordion-item' => 'FAQ item' ];
+            'vc_tta_accordion' => 'FAQ', 'fusion_accordion' => 'FAQ', 'et_pb_accordion' => 'FAQ', 'divi/accordion' => 'FAQ', 'core/details' => 'FAQ item', 'kadence/accordion' => 'FAQ', 'kadence/pane' => 'FAQ item', 'vc_tta_section' => 'FAQ item', 'fusion_toggle' => 'FAQ item', 'et_pb_accordion_item' => 'FAQ item', 'divi/accordion-item' => 'FAQ item' ];
         if ( ! isset( $tags[ $tag ] ) && 'wpbakery' === $this->builder ) { $name = Nova_Mapping_WPBakery_Elements::label( $tag ); if ( '' !== $name ) { return $name; } }
         if ( 'gutenberg' === $this->builder && Nova_Mapping_Gutenberg_Otter::is_block( $tag ) ) { $tag = 'Otter ' . substr( $tag, strlen( 'themeisle-blocks/' ) ); }
         return $tags[ $tag ] ?? ucwords( str_replace( [ '_', '-', '\\', '/' ], ' ', $tag ) );
@@ -1096,6 +1096,11 @@ final class Nova_Bridge_Suite_Recipe_Native_Adapter {
             }
             if ( ! $inserted && $region['start'] === $ordinal ) { array_splice( $updated, max( 0, count( $updated ) - 1 ), 0, array_fill( 0, count( $children ), null ) ); }
             Nova_Bridge_Suite_Recipe_Engine::put( $native, $parent . '/innerContent', $updated );
+            if ( 'gutenberg' === $this->builder && 'kadence/accordion' === Nova_Bridge_Suite_Recipe_Engine::get( $native, $parent . '/blockName' ) ) {
+                $accordion = Nova_Mapping_Gutenberg_Kadence::resize_accordion( Nova_Bridge_Suite_Recipe_Engine::get( $native, $parent ) );
+                if ( is_wp_error( $accordion ) ) { return $accordion; }
+                Nova_Bridge_Suite_Recipe_Engine::put( $native, $parent, $accordion );
+            }
         }
         return $native;
     }
