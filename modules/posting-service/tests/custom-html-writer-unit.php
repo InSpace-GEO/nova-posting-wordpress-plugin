@@ -134,3 +134,8 @@ foreach ( [ 8, 9, 0, 12 ] as $count ) {
     $compiled = ok( Nova_Bridge_Suite_Stored_Layout::compile( $draft, $values, 'faq-omission' ) );
     check( $compiled['writer_payload']['native_document'] === $expected, 'Optional FAQ output with ' . $count . ' supplied fields preserves exactly the remaining content.' );
 }
+
+$photo = 'https://example.test/blue.jpg';
+$markup = '<img src="' . $photo . '"><img alt="" src="' . $photo . '"><img src="' . $photo . '" alt="Editor"><img src="/other.jpg">';
+$described = Nova_Bridge_Suite_Native_Media::describe_html( $markup, [ 'url_sha256' => hash( 'sha256', $photo ), 'alt' => 'Blue bicycle' ] );
+check( substr_count( $described, 'Blue bicycle' ) === 1 && str_contains( $described, 'alt=""' ) && str_contains( $described, 'alt="Editor"' ), 'Only a missing primary description is filled.' );

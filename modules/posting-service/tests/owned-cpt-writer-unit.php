@@ -1,4 +1,6 @@
 <?php
+function wp_check_invalid_utf8( $value, $strip ) { return $value; }
+function remove_accents( $value ) { return $value; }
 define('ABSPATH', __DIR__ . '/');
 class WP_Error { private $code; private $message; public function __construct($c,$m='',$d=[]) { $this->code=$c;$this->message=$m; } public function get_error_code(){return $this->code;} public function get_error_message(){return $this->message;} }
 function is_wp_error($v){return $v instanceof WP_Error;} function wp_json_encode($v,$f=0){return json_encode($v,$f);} function wp_cache_delete($k,$g){} function get_option($k,$d=false){return $GLOBALS['options'][$k]??$d;} function add_option($k,$v,...$r){if(isset($GLOBALS['options'][$k]))return false;$GLOBALS['options'][$k]=$v;return true;} function update_option($k,$v,...$r){$GLOBALS['options'][$k]=$v;return true;}
