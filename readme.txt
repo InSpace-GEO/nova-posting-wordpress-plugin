@@ -1,5 +1,5 @@
 === NOVA WordPress Plugin ===
-Stable tag: 1.15.2
+Stable tag: 1.15.3
 Requires at least: 6.9
 Requires PHP: 8.0
 License: Proprietary
@@ -10,6 +10,10 @@ Map existing layouts and publish NOVA deliveries to WordPress. Includes optional
 Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge Suite before activating the new plugin. Open Settings > NOVA Settings to configure layouts, the connection and optional modules.
 
 == Changelog ==
+
+= 1.15.3 =
+* Choose FAQ answer for paragraphs stored in Kadence Advanced Text blocks.
+* New FAQ question and answer mappings are optional by default unless the site requires the field. Saved mappings keep their existing settings.
 
 = 1.15.2 =
 * Map Kadence accordion questions and answers, select collapsed content in the preview and repeat panes for FAQ lists.
