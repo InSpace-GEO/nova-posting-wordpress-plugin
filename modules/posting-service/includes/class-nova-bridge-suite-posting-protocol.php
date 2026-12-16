@@ -124,7 +124,25 @@ final class Nova_Bridge_Suite_Posting_Protocol {
         if ( $snapshot['version_number'] < 1 || $snapshot['version_number'] > 2147483647 || ! is_string( $snapshot['language'] ) || '' === trim( $snapshot['language'] ) ) { return self::error( 'snapshot_identity', 'The source version or language is invalid.' ); }
         // source_sha256 covers backend source content, not these delivery bytes. Do not equate
         // the two hashes or replace the original body attempt_id with current header authority.
+        // Keep the first hint (including absence) across attempts. Raw delivery bytes remain unchanged.
+        $image = isset( $job['payload']['snapshot_raw'] )
+            ? ( $job['payload']['content']['primary_image'] ?? null )
+            : self::image_hint( $response['image_header'] ?? null, $match[1] );
+        if ( $image ) { $snapshot['primary_image'] = $image; }
         return $snapshot;
+    }
+
+    private static function image_hint( $header, string $digest ): ?array {
+        if ( ! is_string( $header ) || strlen( $header ) > 6144 ) { return null; }
+        $bytes = base64_decode( $header, true );
+        if ( false === $bytes ) { return null; }
+        $hint = json_decode( $bytes, true, 4 );
+        if ( ! is_array( $hint ) || ( $hint['delivery_sha256'] ?? null ) !== $digest ||
+            ! is_string( $hint['url_sha256'] ?? null ) || ! preg_match( '/^[a-f0-9]{64}$/D', $hint['url_sha256'] ) ||
+            array_diff( array_keys( $hint ), [ 'delivery_sha256', 'url_sha256', 'alt', 'title', 'fallback' ] ) ||
+            count( array_filter( $hint, 'is_string' ) ) !== count( $hint ) ) { return null; }
+        unset( $hint['delivery_sha256'] );
+        return $hint;
     }
 
     private static function canonical( $value ): string {

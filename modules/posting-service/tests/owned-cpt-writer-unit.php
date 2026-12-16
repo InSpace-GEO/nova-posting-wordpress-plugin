@@ -1,5 +1,4 @@
 <?php
-function wp_check_invalid_utf8( $value, $strip ) { return $value; }
 function remove_accents( $value ) { return $value; }
 define('ABSPATH', __DIR__ . '/');
 class WP_Error { private $code; private $message; public function __construct($c,$m='',$d=[]) { $this->code=$c;$this->message=$m; } public function get_error_code(){return $this->code;} public function get_error_message(){return $this->message;} }

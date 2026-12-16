@@ -1,5 +1,5 @@
 === NOVA WordPress Plugin ===
-Stable tag: 1.15.3
+Stable tag: 1.16.0
 Requires at least: 6.9
 Requires PHP: 8.0
 License: Proprietary
@@ -10,6 +10,10 @@ Map existing layouts and publish NOVA deliveries to WordPress. Includes optional
 Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge Suite before activating the new plugin. Open Settings > NOVA Settings to configure layouts, the connection and optional modules.
 
 == Changelog ==
+
+= 1.16.0 =
+* New media imports use available image labels for descriptive filenames and titles, including mapped alt text on older deliveries. Attachment slugs stay separate from page titles.
+* Compatible deliveries can supply extra primary_image details automatically. Explicit mappings and existing media are preserved. A blocked alt-text update no longer interrupts publishing.
 
 = 1.15.3 =
 * Choose FAQ answer for paragraphs stored in Kadence Advanced Text blocks.

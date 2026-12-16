@@ -9,8 +9,8 @@ import pathlib
 import sys
 import yaml
 
-COMMIT = "eeefd199ed2ac3ed2e900ece0c6c19a869a91334"
-SHA256 = "3bb193a2e40fedb2c216e269a22612a56deea714c7c0a698c82cf15619568326"
+COMMIT = "6b26c90300efef184ce4f3edf0d39bdaf0954046"
+SHA256 = "58eb77afa8d95bd4ca5ca5c46cf2ec6f572f0113810aa291a491f365b88f9c96"
 raw = pathlib.Path(sys.argv[1]).read_bytes().replace(b"\r\n", b"\n")
 assert hashlib.sha256(raw).hexdigest() == SHA256, "Review and pin the new API release first"
 class Loader(yaml.SafeLoader):

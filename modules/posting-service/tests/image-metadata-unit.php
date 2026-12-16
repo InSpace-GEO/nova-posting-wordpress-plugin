@@ -1,12 +1,23 @@
 <?php
-/** Optional image metadata has a closed shape and remains covered by the delivery ETag. */
+/** Optional image hints are bound to an unchanged delivery. */
 require __DIR__ . '/delivery-unit.php';
-$snapshot = nova_contract_fixture()['snapshot'];
-$snapshot['primary_image'] = [ 'url_sha256' => str_repeat( 'a', 64 ), 'title' => 'Bike', 'alt' => 'Bike by a canal' ];
-foreach ( [ true, false ] as $valid ) {
-    if ( ! $valid ) { $snapshot['primary_image']['url_sha256'] = 'bad'; }
-    $fixture = nova_contract_fixture( [ 'content' => $snapshot ] );
-    $response = [ 'status' => 200, 'raw_body' => $fixture['raw'], 'etag' => $fixture['etag'], 'attempt_id' => $fixture['attempt_id'] ];
-    $decoded = Nova_Bridge_Suite_Posting_Protocol::snapshot( $response, $fixture['job'] );
-    delivery_check( $valid ? ( ! is_wp_error( $decoded ) && $decoded['primary_image'] === $snapshot['primary_image'] ) : is_wp_error( $decoded ), 'Image metadata validates its primary URL digest.' );
+$f = nova_contract_fixture();
+$response = [ 'status' => 200, 'raw_body' => $f['raw'], 'etag' => $f['etag'], 'attempt_id' => $f['attempt_id'] ];
+$image = [ 'url_sha256' => str_repeat( 'a', 64 ), 'title' => 'Bike', 'alt' => 'Bike by a canal' ];
+$hint = $image + [ 'delivery_sha256' => hash( 'sha256', $f['raw'] ) ];
+$encode = static function ( $value ) { return base64_encode( json_encode( $value ) ); };
+$decode = static function ( $header, $job ) use ( $response ) {
+    return Nova_Bridge_Suite_Posting_Protocol::snapshot( $response + [ 'image_header' => $header ], $job );
+};
+$first = $decode( $encode( $hint ), $f['job'] );
+delivery_check( $first['primary_image'] === $image, 'Valid hint accompanies the original bytes.' );
+foreach ( [ null, '!', str_repeat( 'a', 6145 ), $encode( [ 'url_sha256' => 'bad' ] + $hint ), $encode( [ 'alt' => [] ] + $hint ), $encode( [ 'delivery_sha256' => 'other' ] + $hint ), $encode( $hint + [ 'unknown' => 'x' ] ) ] as $bad ) {
+    $result = $decode( $bad, $f['job'] );
+    delivery_check( is_array( $result ) && ! isset( $result['primary_image'] ), 'Invalid hints cannot break publishing.' );
 }
+$job = $f['job'];
+$job['payload']['snapshot_raw'] = $f['raw'];
+$job['payload']['content'] = $first;
+delivery_check( $decode( null, $job )['primary_image'] === $image, 'Retries preserve the original hint.' );
+unset( $job['payload']['content']['primary_image'] );
+delivery_check( ! isset( $decode( $encode( $hint ), $job )['primary_image'] ), 'Retries preserve absence.' );

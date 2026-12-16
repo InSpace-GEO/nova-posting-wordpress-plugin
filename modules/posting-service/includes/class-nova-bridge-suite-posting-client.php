@@ -91,6 +91,8 @@ class Nova_Bridge_Suite_Posting_Client {
             // Raw service messages can contain configuration details; expose only code and protocol metadata.
             return self::error( $code, 'Posting service returned ' . $status . ' (' . $code . ').', $status >= 400 && $status <= 599 ? $status : 502, $metadata );
         }
+        $image = wp_remote_retrieve_header( $response, 'x-nova-primary-image' );
+        if ( is_string( $image ) && '' !== $image ) { $metadata['image_header'] = $image; }
         return array_merge( [ 'status' => $status, 'body' => $decoded, 'raw_body' => $raw, 'etag' => self::identity_header( wp_remote_retrieve_header( $response, 'etag' ) ), 'attempt_id' => self::identity_header( wp_remote_retrieve_header( $response, 'x-nova-attempt-id' ) ) ], $metadata );
     }
 

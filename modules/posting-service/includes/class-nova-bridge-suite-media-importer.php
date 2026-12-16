@@ -48,8 +48,8 @@ final class Nova_Bridge_Suite_Media_Importer {
             $label = sanitize_text_field( $candidate );
             if ( '' !== $label ) { break; }
         }
-        $stem = trim( preg_replace( '/[^\p{L}\p{N}]+/u', '-', strtolower( remove_accents( $label ) ) ), '-' );
-        $stem = rtrim( wp_check_invalid_utf8( substr( $stem, 0, 72 ), true ), '-' );
+        $stem = trim( preg_replace( '/[^a-z0-9]+/', '-', strtolower( remove_accents( $label ) ) ), '-' );
+        $stem = rtrim( substr( $stem, 0, 72 ), '-' );
         $name = ( '' === $stem ? 'nova-' . $hash : $stem . '-' . substr( $hash, 0, 10 ) ) . '.' . $extension;
         // A draft's intended slug may not be reserved yet. Keep attachments independent of titles.
         $slug = 'nova-media-' . $hash;
@@ -115,7 +115,7 @@ final class Nova_Bridge_Suite_Media_Importer {
         if ( '' !== $alt && ! get_post_meta( $id, '_wp_attachment_image_alt', true ) ) {
             $clean = sanitize_text_field( $alt );
             update_post_meta( $id, '_wp_attachment_image_alt', wp_slash( $clean ) );
-            if ( $clean !== get_post_meta( $id, '_wp_attachment_image_alt', true ) ) { throw new RuntimeException( 'Cannot retain image description.' ); }
+            if ( $clean !== get_post_meta( $id, '_wp_attachment_image_alt', true ) ) { error_log( 'NOVA could not save the image description. Publishing will continue.' ); }
         }
         if ( ! self::save( $key, [ 'state' => 'complete', 'attachment_id' => $id ] ) ) { throw new RuntimeException( 'Cannot retain media result.' ); }
         return $id;

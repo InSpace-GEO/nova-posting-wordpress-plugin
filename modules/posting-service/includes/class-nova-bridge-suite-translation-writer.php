@@ -201,7 +201,7 @@ final class Nova_Bridge_Suite_Translation_Writer {
         $plan = [ 'format' => self::FORMAT, 'target_post_id' => $target['post_id'], 'target' => [ 'target_url' => $target['url'] ],
             'operation_id' => $context['operation_id'], 'desired_status' => $target['source_status'] ?? 'publish', 'provider' => $target, 'fields' => $fields,
             'content_item' => $content['content_item_id'], 'version' => $content['version_number'], 'previous' => self::digest( $previous ) ];
-        if ( isset( $content['primary_image'] ) ) { $plan['primary_image'] = $content['primary_image'] + [ 'page_slug' => $plan['target']['slug'] ?? '' ]; }
+        if ( isset( $content['primary_image'] ) ) { $plan['primary_image'] = $content['primary_image'] + [ 'page_slug' => basename( (string) wp_parse_url( $target['url'], PHP_URL_PATH ) ) ]; }
         if ( $media ) { $plan['media'] = $media; }
         $plan['source_digest'] = self::source_digest( $target, $fields, $media );
         if ( is_wp_error( $plan['source_digest'] ) ) { return $plan['source_digest']; }

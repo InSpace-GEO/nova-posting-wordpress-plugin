@@ -1,5 +1,4 @@
 <?php
-function wp_check_invalid_utf8( $value, $strip ) { return $value; }
 function remove_accents( $value ) { return $value; }
 /** Real media/provider/writer code; all WordPress persistence and downloads stay in memory/local fixtures. */
 require __DIR__ . '/stored-layout-writer-unit.php';
