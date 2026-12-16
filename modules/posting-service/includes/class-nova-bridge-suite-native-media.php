@@ -142,7 +142,7 @@ final class Nova_Bridge_Suite_Native_Media {
                 if ( empty( $entry['clear'] ) ) {
                     $source = $entry['url'];
                     if ( ! array_key_exists( $source, $resolved ) ) {
-                        if ( $allow_import ) { Nova_Bridge_Suite_Media_Importer::resolve( $operation, $source, $post_id, '', $image ); }
+                        if ( $allow_import ) { Nova_Bridge_Suite_Media_Importer::resolve( $operation, $source, $post_id, null, $image ); }
                         $retained = Nova_Bridge_Suite_Media_Importer::retained_result( $operation, $source );
                         if ( null === $retained ) { return self::error( 'The native image import is unfinished. Resume the same publishing operation.' ); }
                         $resolved[$source] = $retained;

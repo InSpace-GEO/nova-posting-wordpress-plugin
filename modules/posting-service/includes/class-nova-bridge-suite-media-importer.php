@@ -60,9 +60,10 @@ final class Nova_Bridge_Suite_Media_Importer {
     }
 
     /** Returns the retained attachment, or zero for a known optional-media failure. */
-    public static function resolve( string $op, string $url, int $post_id, string $alt = '', array $metadata = [] ): int {
+    public static function resolve( string $op, string $url, int $post_id, ?string $alt = null, array $metadata = [] ): int {
         $image = self::metadata( $url, $metadata );
-        if ( '' === $alt ) { $alt = $image['alt'] ?? ''; }
+        // A mapped empty string deliberately marks the image as decorative.
+        $alt = $alt ?? $image['alt'] ?? '';
         $key = self::key( $op, $url ); $marker = self::marker( $op, $url );
         $record = get_option( $key, null );
         if ( is_array( $record ) && 'skipped' === ( $record['state'] ?? '' ) ) { return 0; }
