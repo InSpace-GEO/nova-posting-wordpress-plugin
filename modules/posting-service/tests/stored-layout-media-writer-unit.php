@@ -1,4 +1,5 @@
 <?php
+function remove_accents( $value ) { return $value; }
 /** Real media/provider/writer code; all WordPress persistence and downloads stay in memory/local fixtures. */
 require __DIR__ . '/stored-layout-writer-unit.php';
 
@@ -21,6 +22,7 @@ function apply_filters( $name, $value, ...$args ) {
     return $value;
 }
 function media_handle_sideload( $file, $post_id, $description, $data ) {
+    $GLOBALS['upload'] = [ $file['name'], $data ];
     $raw = $data;
     foreach ( $GLOBALS['filters']['wp_insert_attachment_data'] ?? [] as $filter ) {
         $data = $filter( $data, $raw, $raw );
@@ -147,4 +149,19 @@ $clone_media = false;
 $bad = $p['payload']; $bad['nova_media']['/document/0/settings/background_image/url']['id_target'] = '/document/0/settings/another/id';
 check( is_wp_error( Nova_Bridge_Suite_Native_Media::validate( 'elementor', $bad ) ), 'Malformed URL/ID pairs cannot retarget unrelated native settings.' );
 reset_media(); $p = media_plan(); check( is_wp_error( Nova_Bridge_Suite_Native_Media::resolve( 'elementor', 10, $p['payload'], op( 1 ), false ) ) && $media_downloads === 0, 'Unstarted imports fail read-only verification instead of being mistaken for an optional skip.' );
+
+reset_media();
+$p = media_plan();
+$url = $p['payload']['nova_media']['/native_post/featured_image']['url'];
+$p['primary_image'] = [ 'url_sha256' => hash( 'sha256', $url ), 'title' => 'A blue bike', 'alt' => 'Bike beside a canal' ];
+unset( $p['plan_digest'] );
+$p['plan_digest'] = hash( 'sha256', Nova_Bridge_Suite_Writing_Adapter::canonical_json( $p ) );
+ok( Nova_Bridge_Suite_Stored_Layout_Writer::apply( $p, op( 1 ) ) );
+check( preg_match( '/^a-blue-bike-[a-f0-9]{10}\.png$/', $upload[0] ) && 'A blue bike' === $upload[1]['post_title'], 'Descriptive name uses the decoded image type.' );
+check( str_starts_with( $upload[1]['post_name'], 'nova-media-' ), 'Attachment slug is independent of the title.' );
+check( 'Bike beside a canal' === get_post_meta( 100, '_wp_attachment_image_alt', true ), 'Native image receives its description.' );
+update_post_meta( 100, '_wp_attachment_image_alt', 'Manual edit' );
+Nova_Bridge_Suite_Media_Importer::resolve( op( 1 ), $url, 10, 'Replacement' );
+check( 'Manual edit' === get_post_meta( 100, '_wp_attachment_image_alt', true ), 'Retry preserves editorial text.' );
+check( [] === Nova_Bridge_Suite_Media_Importer::metadata( $url . '2', $p['primary_image'] ), 'Secondary images never inherit the primary description.' );
 echo 'Stored-layout media writer checks: ' . ( $checks - $start_checks ) . " passed.\n";

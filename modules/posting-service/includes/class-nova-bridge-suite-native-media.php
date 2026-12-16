@@ -9,6 +9,21 @@ final class Nova_Bridge_Suite_Native_Media {
         foreach ( $payload['nova_media'] ?? [] as $entry ) { if ( is_array( $entry ) && ( $entry['kind'] ?? '' ) === 'featured' ) { return true; } }
         return false;
     }
+    /** Custom HTML keeps its own attributes. Preserve mapped and intentionally empty alt text. */
+    public static function describe_html( string $html, array $image ): string {
+        if ( empty( $image['alt'] ) || empty( $image['url_sha256'] ) ) { return $html; }
+        $tags = new WP_HTML_Tag_Processor( $html );
+        while ( $tags->next_tag( 'IMG' ) ) {
+            $src = $tags->get_attribute( 'src' );
+            if ( ! is_string( $src ) || ! Nova_Bridge_Suite_Media_Importer::metadata( $src, $image )
+                || null !== $tags->get_attribute( 'alt' ) || null !== $tags->get_attribute( 'aria-hidden' )
+                || in_array( $tags->get_attribute( 'role' ), [ 'none', 'presentation' ], true )
+                || null !== $tags->get_attribute( 'data-src' ) || null !== $tags->get_attribute( 'srcset' ) ) { continue; }
+            $tags->set_attribute( 'alt', sanitize_text_field( $image['alt'] ) );
+        }
+        return $tags->get_updated_html();
+    }
+
     private static function pointer( string $target ): ?array {
         if ( ! preg_match( '#^/document/(?:0|[1-9][0-9]*)/(?:elements/(?:0|[1-9][0-9]*)/)*settings/(.+)/(url|id)$#D', $target ) || preg_match( '/~(?![01])/', $target ) ) { return null; }
         $parts = array_map( static function ( $part ) { return str_replace( [ '~1', '~0' ], [ '/', '~' ], $part ); }, explode( '/', substr( $target, strlen( '/document/' ) ) ) );
@@ -115,7 +130,7 @@ final class Nova_Bridge_Suite_Native_Media {
         return true;
     }
     /** Verification mode reads retained outcomes only; it never writes or downloads. */
-    public static function resolve( string $builder, int $post_id, array $payload, string $operation, bool $allow_import = true ) {
+    public static function resolve( string $builder, int $post_id, array $payload, string $operation, bool $allow_import = true, array $image = [] ) {
         $valid = self::validate( $builder, $payload ); if ( is_wp_error( $valid ) ) { return $valid; }
         $manifest = $payload['nova_media'] ?? []; unset( $payload['nova_media'] ); $result = [ 'payload' => $payload ];
         if ( ! $manifest ) { return $result; }
@@ -127,7 +142,7 @@ final class Nova_Bridge_Suite_Native_Media {
                 if ( empty( $entry['clear'] ) ) {
                     $source = $entry['url'];
                     if ( ! array_key_exists( $source, $resolved ) ) {
-                        if ( $allow_import ) { Nova_Bridge_Suite_Media_Importer::resolve( $operation, $source, $post_id ); }
+                        if ( $allow_import ) { Nova_Bridge_Suite_Media_Importer::resolve( $operation, $source, $post_id, null, $image ); }
                         $retained = Nova_Bridge_Suite_Media_Importer::retained_result( $operation, $source );
                         if ( null === $retained ) { return self::error( 'The native image import is unfinished. Resume the same publishing operation.' ); }
                         $resolved[$source] = $retained;

@@ -1,6 +1,6 @@
 {
-  "source_commit": "6445c4df1433f2d27859e24679a4ec32c5102cd5",
-  "openapi_sha256": "429bfb4b9fff2316efe9b4586afa393036e8105608288f47a3b371815b300014",
+  "source_commit": "6b26c90300efef184ce4f3edf0d39bdaf0954046",
+  "openapi_sha256": "58eb77afa8d95bd4ca5ca5c46cf2ec6f572f0113810aa291a491f365b88f9c96",
   "schemas": {
     "Delivery": {
       "description": "Delivery identity, content and saved publishing configuration. Content uses destination field IDs when configured, or canonical source names without a template. Missing replacement values are omitted; original empty strings and arrays are preserved.",
@@ -891,7 +891,7 @@
     "ConnectorPublication": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Optional URL report, allowed only on publication_succeeded. Connectors that do not report URLs omit it; publishing is unaffected.",
+      "description": "Report the URL confirmed by your CMS on publication_succeeded so NOVA can link to the right page and attribute search data accurately.",
       "required": [
         "url",
         "url_status"

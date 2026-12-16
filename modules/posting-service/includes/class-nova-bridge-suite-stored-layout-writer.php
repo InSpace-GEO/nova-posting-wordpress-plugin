@@ -225,6 +225,10 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
             $values = $content['destination_values'] ?? [];
             if ( 1 === $configuration['template']['definition']['version'] ) {
                 $sources = $content['content'] ?? []; if ( ! is_array( $sources ) ) { self::fail( 'values', 'Direct delivery content must be a source object.' ); }
+                if ( ! isset( $content['primary_image'] ) && ! empty( $sources['image_url'] ) && is_string( $sources['image_url'] ) ) {
+                    $content['primary_image'] = [ 'url_sha256' => hash( 'sha256', $sources['image_url'] ),
+                        'alt' => $sources['image_alt'] ?? '', 'fallback' => $sources['h1'] ?? $sources['title'] ?? '' ];
+                }
                 foreach ( [ 'url', 'page_type_frontend', 'language' ] as $name ) { $sources[$name] = $content[$name] ?? null; }
                 if ( isset( $local['article'] ) && in_array( 'url', array_column( $configuration['template']['mapping']['fields'], 'source_field' ), true ) ) {
                     $sources['url'] = self::checked( self::target_url( $sources['url'], $content ) );
@@ -243,6 +247,9 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
             $publication = Nova_Bridge_Suite_Publication_Policy::publication( $content, $local['routing']['publication'] ?? 'preserve', $target_id ? (string) get_post_status( $target_id ) : '' ); $status = 'preserve' === $publication ? ( $target_id ? get_post_status( $target_id ) : 'draft' ) : $publication;
             if ( ! in_array( $status, [ 'publish', 'draft' ], true ) ) { self::fail( 'publication', 'Stored-layout creation and replacement support draft or published pages.' ); }
             $payload = $compiled['writer_payload']; $post_fields = $compiled['post_fields'];
+            if ( 'gutenberg' === $builder && isset( $content['primary_image'], $payload['native_document'] ) && ! isset( $payload['gutenberg_media_blocks'] ) ) {
+                $payload['native_document'] = Nova_Bridge_Suite_Native_Media::describe_html( $payload['native_document'], $content['primary_image'] );
+            }
             $title = $post_fields['title'] ?? '';
             $title_mode = $local['fields']['/title']['mode'] ?? '';
             if ( 'elementor' === $builder ) {
@@ -273,6 +280,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
             // changed since the previous publication. Freeze today's state for this operation's
             // apply/recovery checks; do not require the previous success's whole-page digest.
             $plan = [ 'format' => self::FORMAT, 'operation_id' => $operation, 'context' => $context, 'site_id' => $content['site_id'], 'template_id' => $configuration['template']['id'], 'template_revision' => $configuration['template']['revision'], 'profile_digest' => $configuration['profile_digest'], 'layout_digest' => $compiled['layout_digest'], 'post_type' => $type, 'payload' => $payload, 'post_fields' => $post_fields, 'target' => $target, 'target_post_id' => $target_id, 'desired_status' => $status, 'provider' => $provider, 'native_before' => $before, 'association_before' => $association, 'delivery_identity' => array_intersect_key( $content, array_flip( [ 'site_id', 'url_id', 'content_item_id', 'content_item_version_id', 'version_number', 'source_sha256', 'language', 'url_family' ] ) ) ];
+            if ( isset( $content['primary_image'] ) ) { $plan['primary_image'] = $content['primary_image'] + [ 'page_slug' => $plan['target']['slug'] ?? '' ]; }
             if ( ! $target_id && ! empty( $local['fixed_terms'] ) ) {
                 $plan['fixed_terms'] = self::checked( Nova_WordPress_Fixed_Terms::resolve( $local['fixed_terms'], $type, $content['language'] ?? '', false, in_array( $target['native_language']['provider'] ?? '', [ 'wpml', 'polylang' ], true ) ? $target['native_language']['code'] : '' ) );
             }
@@ -531,7 +539,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
                     else { self::checked( Nova_Bridge_Suite_Stored_Layout_Language::verify( 'post_type:' . $plan['post_type'], $id, $plan['target'] ) ); }
                     // Import after reservation, but before the native-save checkpoint. An interrupted
                     // download/sideload can resume its journal without claiming the document was saved.
-                    self::checked( Nova_Bridge_Suite_Native_Media::resolve( $plan['builder'] ?? 'elementor', $id, $plan['payload'], $operation ) );
+                    self::checked( Nova_Bridge_Suite_Native_Media::resolve( $plan['builder'] ?? 'elementor', $id, $plan['payload'], $operation, true, $plan['primary_image'] ?? [] ) );
                     if ( ! $plan['target_post_id'] && ! isset( $record['reserved_save_digest'] ) ) {
                         $record['reserved_save_digest'] = self::reserved_save_digest( $plan, $id );
                     }

@@ -36,15 +36,41 @@ final class Nova_Bridge_Suite_Media_Importer {
         if ( ! $known_id && $parent_id && (int) ( get_post( $original )->post_parent ?? 0 ) === $parent_id ) { return $original; }
         throw new RuntimeException( 'Media recovery is ambiguous.' );
     }
+    /** Bind metadata to the primary URL, never to its position in a list. */
+    public static function metadata( string $url, array $image ): array {
+        return hash( 'sha256', $url ) === ( $image['url_sha256'] ?? null ) ? $image : [];
+    }
+
+    private static function upload( string $op, string $url, string $extension, string $alt, array $image, int $parent ): array {
+        $hash = substr( hash( 'sha256', $op . ':' . $url ), 0, 20 );
+        $label = '';
+        foreach ( [ $image['title'] ?? '', $alt, $image['fallback'] ?? '' ] as $candidate ) {
+            $label = sanitize_text_field( $candidate );
+            if ( '' !== $label ) { break; }
+        }
+        $stem = trim( preg_replace( '/[^a-z0-9]+/', '-', strtolower( remove_accents( $label ) ) ), '-' );
+        $stem = rtrim( substr( $stem, 0, 72 ), '-' );
+        $name = ( '' === $stem ? 'nova-' . $hash : $stem . '-' . substr( $hash, 0, 10 ) ) . '.' . $extension;
+        // A draft's intended slug may not be reserved yet. Keep attachments independent of titles.
+        $slug = 'nova-media-' . $hash;
+        if ( $slug === ( get_post( $parent )->post_name ?? '' ) || $slug === ( $image['page_slug'] ?? '' ) ) { $slug .= '-image'; }
+        $data = [ 'post_name' => $slug ];
+        if ( '' !== $label ) { $data['post_title'] = $label; }
+        return [ $name, $data ];
+    }
+
     /** Returns the retained attachment, or zero for a known optional-media failure. */
-    public static function resolve( string $op, string $url, int $post_id, string $alt = '' ): int {
+    public static function resolve( string $op, string $url, int $post_id, ?string $alt = null, array $metadata = [] ): int {
+        $image = self::metadata( $url, $metadata );
+        // A mapped empty string deliberately marks the image as decorative.
+        $alt = $alt ?? $image['alt'] ?? '';
         $key = self::key( $op, $url ); $marker = self::marker( $op, $url );
         $record = get_option( $key, null );
         if ( is_array( $record ) && 'skipped' === ( $record['state'] ?? '' ) ) { return 0; }
         if ( is_array( $record ) && 'complete' === ( $record['state'] ?? '' ) ) {
             $id = (int) ( $record['attachment_id'] ?? 0 );
             if ( ! $id || self::existing( $marker, $id ) !== $id || ! wp_attachment_is_image( $id ) ) { throw new RuntimeException( 'Retained image is unavailable.' ); }
-            if ( '' !== $alt ) { update_post_meta( $id, '_wp_attachment_image_alt', sanitize_text_field( $alt ) ); }
+            // A retry must preserve editorial changes, including intentionally cleared alt text.
             return $id;
         }
         if ( null !== $record && ( ! is_array( $record ) || 'preparing' !== ( $record['state'] ?? '' ) ) ) { throw new RuntimeException( 'Invalid media journal.' ); }
@@ -64,7 +90,7 @@ final class Nova_Bridge_Suite_Media_Importer {
                 $info = @getimagesize( $tmp );
                 $types = [ 'image/jpeg' => 'jpg', 'image/png' => 'png', 'image/gif' => 'gif', 'image/webp' => 'webp' ];
                 if ( ! is_array( $info ) || ! isset( $types[$info['mime'] ?? ''] ) || empty( $info[0] ) || empty( $info[1] ) || (float) $info[0] * (float) $info[1] > 40000000 ) { return self::skip( $key, $op, 'invalid_image' ); }
-                $name = 'nova-' . substr( hash( 'sha256', $op . ':' . $url ), 0, 20 ) . '.' . $types[$info['mime']];
+                [ $name, $data ] = self::upload( $op, $url, $types[$info['mime']], $alt, $image, $post_id );
                 $file = [ 'name' => $name, 'tmp_name' => $tmp ];
                 $protect = static function ( $data, $postarr, $raw ) use ( $marker ) {
                     // WPML passes a WP_Post to wp_insert_post when creating an attachment translation.
@@ -73,7 +99,7 @@ final class Nova_Bridge_Suite_Media_Importer {
                     return $data;
                 };
                 add_filter( 'wp_insert_attachment_data', $protect, PHP_INT_MAX, 3 );
-                try { $id = media_handle_sideload( $file, $post_id, null, [ 'post_content_filtered' => $marker ] ); } finally { remove_filter( 'wp_insert_attachment_data', $protect, PHP_INT_MAX ); }
+                try { $id = media_handle_sideload( $file, $post_id, null, $data + [ 'post_content_filtered' => $marker ] ); } finally { remove_filter( 'wp_insert_attachment_data', $protect, PHP_INT_MAX ); }
                 if ( is_wp_error( $id ) || ! $id ) {
                     if ( self::existing( $marker, 0, $post_id ) ) { throw new RuntimeException( 'Media insertion needs recovery.' ); }
                     return self::skip( $key, $op, 'sideload' );
@@ -87,7 +113,11 @@ final class Nova_Bridge_Suite_Media_Importer {
             $file = get_attached_file( $id ); $metadata = $file ? wp_generate_attachment_metadata( $id, $file ) : false;
             if ( ! $metadata || ! wp_update_attachment_metadata( $id, $metadata ) ) { throw new RuntimeException( 'Image metadata needs recovery.' ); }
         }
-        if ( '' !== $alt ) { update_post_meta( $id, '_wp_attachment_image_alt', sanitize_text_field( $alt ) ); }
+        if ( '' !== $alt && ! get_post_meta( $id, '_wp_attachment_image_alt', true ) ) {
+            $clean = sanitize_text_field( $alt );
+            update_post_meta( $id, '_wp_attachment_image_alt', wp_slash( $clean ) );
+            if ( $clean !== get_post_meta( $id, '_wp_attachment_image_alt', true ) ) { error_log( 'NOVA could not save the image description. Publishing will continue.' ); }
+        }
         if ( ! self::save( $key, [ 'state' => 'complete', 'attachment_id' => $id ] ) ) { throw new RuntimeException( 'Cannot retain media result.' ); }
         return $id;
     }
