@@ -92,7 +92,9 @@ final class Nova_Bridge_Suite_Recipe_Enfold {
     public function publication_probe( string $type, array $payload, string $status ) {
         $support = $this->publication_support( $type ); if ( ! $support['supported'] ) { return self::error( $support['reason'] ); }
         $valid = $this->payload( $payload ); if ( is_wp_error( $valid ) ) { return $valid; }
-        return [ 'wordpress' => (string) ( $GLOBALS['wp_version'] ?? '' ), 'provider_version' => 'enfold-avia-v1', 'enfold' => (string) self::builder()->get_theme_version() ];
+        // Enfold 5.0 and older have no AviaBuilder::get_theme_version(); the version is evidence only.
+        $builder = self::builder();
+        return [ 'wordpress' => (string) ( $GLOBALS['wp_version'] ?? '' ), 'provider_version' => 'enfold-avia-v1', 'enfold' => is_callable( [ $builder, 'get_theme_version' ] ) ? (string) $builder->get_theme_version() : '' ];
     }
     /** Native Avia parser and CSS/asset helpers use the current post in addition to the explicit ID. */
     private static function on_target( $post, callable $run ) {

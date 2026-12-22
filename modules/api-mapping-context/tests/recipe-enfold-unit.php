@@ -22,8 +22,9 @@ function wp_get_attachment_url( $id ) { return 'https://media.test/' . $id . '.j
 function wp_update_post( $data, $error ) { ++$GLOBALS['writes']; $data = wp_unslash( $data ); $id = $data['ID']; foreach ( $data as $k => $v ) { if ( 'meta_input' === $k ) { foreach ( $v as $name => $val ) { $GLOBALS['meta'][$id][$name] = $val; } } elseif ( 'page_template' === $k ) { $GLOBALS['meta'][$id]['_wp_page_template'] = $v; } else { $GLOBALS['posts'][$id]->$k = $v; } } return $id; }
 function wp_insert_post( $data, $error ) { $id = ++$GLOBALS['last_id']; $GLOBALS['posts'][$id] = (object) []; return wp_update_post( $data + [ 'ID' => $id, 'post_content' => '', 'post_excerpt' => '' ], true ); }
 class ShortcodeHelper { static function build_shortcode_tree( $source ) { if ( ! isset( $GLOBALS['post']->ID ) ) { throw new RuntimeException( 'Native tree generation needs its target.' ); } preg_match_all( '/\[(av_[a-z_]+)/', $source, $matches ); return array_map( static fn( $tag ) => [ 'tag' => $tag ], $matches[1] ); } }
-class Test_Enfold_Builder {
-    function get_theme_version() { return '8.3-fixture'; } function get_supported_post_types() { return [ 'post', 'page', 'service' ]; }
+/** Enfold 5.0 and older: AviaBuilder has no get_theme_version(). */
+class Test_Enfold_Legacy_Builder {
+    function get_supported_post_types() { return [ 'post', 'page', 'service' ]; }
     function get_shortcode_class( $tag ) {
         $text = static fn( $key, $type = 'input' ) => [ 'id' => $key, 'name' => ucfirst( $key ), 'type' => $type ];
         $img = [ 'id' => 'src', 'name' => 'Image', 'type' => 'image', 'locked' => [ 'src', 'attachment', 'attachment_size' ] ];
@@ -40,7 +41,8 @@ class Test_Enfold_Builder {
     function updated_post_content( $source, $id ) { if ( $GLOBALS['post']->ID !== $id ) { throw new RuntimeException( 'Wrong target for asset refresh' ); } $GLOBALS['usage'][] = $id; }
     function handler_wp_save_post( $id, $post, $update ) { if ( $GLOBALS['post'] !== $post || $post->ID !== $id ) { throw new RuntimeException( 'Wrong target for CSS refresh' ); } $GLOBALS['css'][] = $id; }
 }
-function Avia_Builder() { static $builder; return $builder ??= new Test_Enfold_Builder(); } function AviaPostCss() { return Avia_Builder(); }
+class Test_Enfold_Builder extends Test_Enfold_Legacy_Builder { function get_theme_version() { return '8.3-fixture'; } }
+function Avia_Builder() { static $builder, $legacy; return ! empty( $GLOBALS['legacy_enfold'] ) ? ( $legacy ??= new Test_Enfold_Legacy_Builder() ) : ( $builder ??= new Test_Enfold_Builder() ); } function AviaPostCss() { return Avia_Builder(); }
 
 require $fixture . '/shortcodes.php';
 require dirname( __DIR__ ) . '/includes/class-nova-bridge-suite-recipe-engine.php';
@@ -86,4 +88,7 @@ $meta[$id]['_aviaLayoutBuilderCleanData'] = 'Stale editor copy'; check( is_wp_er
 $meta[$id]['_aviaLayoutBuilderCleanData'] = $saved; $meta[$id]['_avia_builder_shortcode_tree'] = []; check( is_wp_error( $adapter->publication_verify( $id, $payload ) ), 'Native readback detects a missing shortcode tree.' );
 $allowed = false; $before = $writes; check( is_wp_error( $adapter->publication_apply( $id, $payload, [ 'title' => 'Denied' ] ) ) && $writes === $before, 'Permission denial does not mutate native state.' );
 $allowed = true; check( ! $adapter->publication_support( 'unsupported' )['supported'], 'The post type must be enabled in the actual Avia builder.' );
+$probe_payload = good( $adapter->finalize( $b, 'probe' ) )['writer_payload'];
+check( '8.3-fixture' === good( $adapter->publication_probe( 'page', $probe_payload, 'draft' ) )['enfold'], 'The publication probe records the Enfold version when Avia exposes it.' );
+$legacy_enfold = true; check( '' === good( $adapter->publication_probe( 'page', $probe_payload, 'draft' ) )['enfold'], 'Enfold 5.0 without AviaBuilder::get_theme_version() can still approve a stored layout.' ); $legacy_enfold = false;
 echo 'Enfold recipe checks: ' . $checks . " passed.\n";
