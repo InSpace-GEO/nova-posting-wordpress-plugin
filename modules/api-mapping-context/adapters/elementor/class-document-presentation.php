@@ -55,9 +55,19 @@ final class Document_Presentation {
         $previous_exists = array_key_exists( 'post', $GLOBALS ); $previous = $GLOBALS['post'] ?? null;
         $post = get_post( $id ); if ( ! $post || ! current_user_can( 'edit_post', $id ) ) { return self::error( 'The Elementor page cannot be inspected with this permission.' ); }
         $GLOBALS['post'] = $post;
+        // Outside admin, editor and REST requests (background deliveries), Elementor files
+        // selector-only controls such as hide_title as style controls and omits them from
+        // get_controls() unless style controls are requested.
+        $performance = '\Elementor\Core\Frontend\Performance';
+        $style = class_exists( $performance ) && is_callable( [ $performance, 'is_use_style_controls' ] ) && is_callable( [ $performance, 'set_use_style_controls' ] );
+        $previous_style = $style ? (bool) $performance::is_use_style_controls() : false;
+        if ( $style ) { $performance::set_use_style_controls( true ); }
         try { return self::with_astra_controls( $post, $expected, $callback, $saving ); }
         catch ( \Throwable $e ) { return self::error( 'Elementor could not read document presentation settings.' ); }
-        finally { if ( $previous_exists ) { $GLOBALS['post'] = $previous; } else { unset( $GLOBALS['post'] ); } }
+        finally {
+            if ( $style ) { $performance::set_use_style_controls( $previous_style ); }
+            if ( $previous_exists ) { $GLOBALS['post'] = $previous; } else { unset( $GLOBALS['post'] ); }
+        }
     }
     /** Recent Astra versions attach their Elementor controls only on editor requests.
      * Restore the native callbacks for the specific document an older layout expects. */
