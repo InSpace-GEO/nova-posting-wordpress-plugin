@@ -15,6 +15,9 @@ Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge
 * New media imports use available image labels for descriptive filenames and titles, including mapped alt text on older deliveries. Attachment slugs stay separate from page titles.
 * Compatible deliveries can supply extra primary_image details automatically. Explicit mappings and existing media are preserved. A blocked alt-text update no longer interrupts publishing.
 
+= 1.15.4 =
+* Save and sync Enfold layouts on Enfold 5.0 and older, which do not report their theme version to the plugin.
+
 = 1.15.3 =
 * Choose FAQ answer for paragraphs stored in Kadence Advanced Text blocks.
 * New FAQ question and answer mappings are optional by default unless the site requires the field. Saved mappings keep their existing settings.
