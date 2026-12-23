@@ -1,5 +1,5 @@
 === NOVA WordPress Plugin ===
-Stable tag: 1.15.4
+Stable tag: 1.15.5
 Requires at least: 6.9
 Requires PHP: 8.0
 License: Proprietary
@@ -10,6 +10,9 @@ Map existing layouts and publish NOVA deliveries to WordPress. Includes optional
 Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge Suite before activating the new plugin. Open Settings > NOVA Settings to configure layouts, the connection and optional modules.
 
 == Changelog ==
+
+= 1.15.5 =
+* Publish Elementor layouts that keep a page setting styled by CSS, such as Hide Title, from background deliveries.
 
 = 1.15.4 =
 * Save and sync Enfold layouts on Enfold 5.0 and older, which do not report their theme version to the plugin.
