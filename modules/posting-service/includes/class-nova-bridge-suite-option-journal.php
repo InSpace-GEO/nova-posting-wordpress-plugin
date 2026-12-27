@@ -45,15 +45,32 @@ final class Nova_Bridge_Suite_Option_Journal {
         return in_array( $name, self::NUMERIC, true ) ? "CAST($value AS UNSIGNED)" : $value;
     }
 
-    private function rows( string $prefix, array $fields ): string {
+    private function rows( string $prefix, array $fields, bool $exact = false ): string {
         $columns = [];
         foreach ( $fields as $field ) { $columns[] = self::field( $field ) . " AS $field"; }
         $columns = implode( ',', $columns );
-        return "(SELECT $columns FROM {$this->db->options} WHERE option_name LIKE '{$prefix}%%') AS nova_rows";
+        $where = $exact ? 'option_name=%s' : "option_name LIKE '{$prefix}%%'";
+        return "(SELECT $columns FROM {$this->db->options} WHERE $where) AS nova_rows";
     }
 
     public function jobs(): string { return $this->rows( self::JOB, self::JOB_FIELDS ); }
     public function discovery(): string { return $this->rows( self::DISCOVERY, [ 'site_id', 'wake_sequence', 'payload', 'updated_at' ] ); }
+
+    /** Match the unique name used by insert_job before projecting the journal fields. */
+    public function job_by_identity( string $identity ) {
+        $rows = $this->rows( self::JOB, self::JOB_FIELDS, true );
+        return $this->db->get_row( $this->db->prepare( "SELECT * FROM $rows", self::JOB . $identity ), ARRAY_A );
+    }
+
+    /** The name index alone proves there is room until total history reaches the limit. */
+    public function admission_count( int $limit ) {
+        $sql = "SELECT COUNT(*) FROM {$this->db->options} WHERE option_name LIKE '" . self::JOB . "%'";
+        $total = $this->db->get_var( $sql );
+        if ( ! is_numeric( $total ) || ! empty( $this->db->last_error ) || (int) $total < $limit ) { return $total; }
+        // The fallback has no state index. Read only the state field and count missing states conservatively.
+        $state = self::field( 'state' );
+        return $this->db->get_var( "$sql AND COALESCE($state,'')<>'complete'" );
+    }
 
     /** Only static @column references are expanded. Values are bound by wpdb after building the SQL. */
     public static function columns( bool $options ): array {

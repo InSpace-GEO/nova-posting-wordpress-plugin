@@ -8,6 +8,7 @@ class WP_Error {
     public function get_error_data() { return $this->data; }
 }
 function is_wp_error( $value ) { return $value instanceof WP_Error; }
+function get_option( $key, $default ) { return 'nova_bridge_posting_schema_version' === $key ? Nova_Bridge_Suite_Option_Journal::MODE : $default; }
 function wp_json_encode( $value, $flags = 0 ) { return json_encode( $value, $flags ); }
 function wp_generate_uuid4() { static $i = 0; return '11111111-1111-4111-8111-' . sprintf( '%012d', ++$i ); }
 require dirname( __DIR__ ) . '/includes/class-nova-bridge-suite-posting-protocol.php';
@@ -15,6 +16,7 @@ require dirname( __DIR__ ) . '/includes/class-nova-bridge-suite-posting-discover
 require dirname( __DIR__ ) . '/includes/class-nova-bridge-suite-posting-jobs.php';
 
 class Posting_Jobs_Database {
+    public $options; public $fail_count = false;
     public $prefix = 'fixture_'; public $last_error = ''; public $rows = []; public $discovery = []; public $queries = []; public $fail_query = false; public $deny_lock = false; public $count_override = null; public $before_restore = null;
     public function prepare( $sql, ...$args ) { return [ $sql, $args ]; }
     private function unpack( $query ) { $this->queries[] = $query; $this->last_error = ''; return is_array( $query ) ? $query : [ $query, [] ]; }
@@ -23,7 +25,20 @@ class Posting_Jobs_Database {
         [ $sql, $args ] = $this->unpack( $query );
         if ( false !== strpos( $sql, 'GET_LOCK' ) ) { return $this->deny_lock ? '0' : '1'; }
         if ( false !== strpos( $sql, 'RELEASE_LOCK' ) ) { return '1'; }
-        if ( false !== strpos( $sql, 'COUNT(*)' ) ) { return $this->count_override ?? count( $this->rows ); }
+        if ( false !== strpos( $sql, 'COUNT(*)' ) ) {
+            if ( $this->fail_count ) { $this->last_error = 'fixture storage failure'; return '0'; }
+            if ( $this->options ) {
+                $this->guard( $sql, 'FROM fixture_options WHERE option_name LIKE' );
+                $this->guard( $sql, 'nova-delivery-job-' );
+                if ( str_contains( $sql, 'option_value' ) ) {
+                    if ( count( $this->rows ) < Nova_Bridge_Suite_Posting_Jobs::MAX_ROWS ) { throw new RuntimeException( 'Small journals should use only the option name index.' ); }
+                    $this->guard( $sql, "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(option_value,'$.state')),'')<>'complete'" );
+                }
+            }
+            if ( ! str_contains( $sql, "<>'complete'" ) ) { return $this->count_override ?? count( $this->rows ); }
+            if ( ! $this->options ) { $this->guard( $sql, " WHERE state<>'complete'" ); }
+            return $this->count_override ?? count( array_filter( $this->rows, static fn( $row ) => 'complete' !== $row['state'] ) );
+        }
         if ( 0 === strpos( $sql, 'SELECT id FROM' ) ) {
             $this->guard( $sql, 'protocol=%s AND identity_conflict=0' );
             $ordered = array_values( $this->rows );
@@ -42,6 +57,11 @@ class Posting_Jobs_Database {
     public function get_row( $query, $mode ) {
         [ $sql, $args ] = $this->unpack( $query );
         if ( false !== strpos( $sql, 'fixture_nova_posting_discovery' ) ) { return $this->discovery[ $args[0] ] ?? null; }
+        if ( $this->options ) {
+            $this->guard( $sql, 'FROM fixture_options WHERE option_name=%s' );
+            foreach ( $this->rows as $row ) { if ( 'nova-delivery-job-' . $row['identity'] === $args[0] ) { return $row; } }
+            return null;
+        }
         if ( false !== strpos( $sql, 'identity = %s' ) ) { foreach ( $this->rows as $row ) { if ( $row['identity'] === $args[0] ) { return $row; } } return null; }
         if ( false !== strpos( $sql, 'id=%d AND lease_token=%s' ) ) { $row = $this->rows[ $args[0] ] ?? null; return $row && $row['lease_token'] === $args[1] ? $row : null; }
         throw new RuntimeException( 'Unexpected SELECT row.' );
@@ -60,6 +80,22 @@ class Posting_Jobs_Database {
     public function query( $query ) {
         [ $sql, $a ] = $this->unpack( $query );
         if ( $this->fail_query ) { $this->last_error = 'fixture storage failure'; return false; }
+        if ( str_starts_with( $sql, 'INSERT INTO fixture_options' ) ) {
+            $this->guard( $sql, "VALUES (%s,%s,'no') ON DUPLICATE KEY UPDATE option_id=option_id" );
+            $row = json_decode( $a[1], true );
+            if ( 'nova-delivery-job-' . $row['identity'] !== $a[0] ) { throw new RuntimeException( 'Unexpected option identity.' ); }
+            foreach ( $this->rows as $prior ) { if ( $prior['identity'] === $row['identity'] ) { return 0; } }
+            $id = count( $this->rows ) + 1;
+            $this->rows[$id] = [ 'id' => $id ] + $row;
+            return 1;
+        }
+        if ( str_starts_with( $sql, 'UPDATE fixture_options' ) && str_contains( $sql, "'$.phase','attempt_check'" ) ) {
+            $this->guard( $sql, "option_id=%d AND JSON_UNQUOTE(JSON_EXTRACT(option_value,'$.state'))='complete'" );
+            $this->guard( $sql, "CAST(JSON_UNQUOTE(JSON_EXTRACT(option_value,'$.identity_conflict')) AS UNSIGNED)=0" );
+            $row = $this->rows[$a[2]];
+            if ( 'complete' !== $row['state'] || $row['identity_conflict'] ) { return 0; }
+            $this->rows[ $a[2] ] = array_merge( $row, [ 'state' => 'ready', 'phase' => 'attempt_check', 'payload' => $a[0], 'next_attempt' => 0, 'attempts' => 0 ] ); return 1;
+        }
         if ( false !== strpos( $sql, "SET state='complete',phase='superseded'" ) ) {
             $this->guard( $sql, 'identity_conflict=0 AND journal_revision=%d' );
             $row = $this->rows[$a[2]];
@@ -244,6 +280,40 @@ foreach ( [ '2', '3', null ] as $checkpoint ) {
     journal_check( 'complete' === $observed['state'] && 'committed' === $observed['phase'] && null === $success_jobs->claim( $site ), 'A later ready scan cannot schedule a GET for an acknowledged successful delivery.' );
 }
 journal_check( $successful_row === $success_db->rows[1], 'Rediscovery leaves the original success receipt, CMS result and journal unchanged.' );
+
+// Exercise the actual admission boundary with a full history in both storage modes.
+foreach ( [ null, 'fixture_options' ] as $options_table ) {
+    $history = new Posting_Jobs_Database(); $history->options = $options_table;
+    $queue = new Nova_Bridge_Suite_Posting_Jobs( $history );
+    $limit = Nova_Bridge_Suite_Posting_Jobs::MAX_ROWS;
+    $history->rows[1] = $successful_row;
+    $retry = $queue->enqueue_discovered( $site, journal_item( '11' ), '1' );
+    $history->rows[2]['state'] = 'complete'; $history->rows[2]['phase'] = 'committed';
+    for ( $i = 3; $i <= $limit; ++$i ) {
+        $history->rows[$i] = [ 'id' => $i, 'identity' => hash( 'sha256', "history-$i" ), 'state' => 'complete' ];
+    }
+    $new = $queue->enqueue_discovered( $site, journal_item( '12' ), '2' );
+    journal_check( is_array( $new ) && $limit + 1 === $new['id'], 'Ten thousand completed deliveries do not close intake.' );
+    for ( $i = 3; $i <= $limit; ++$i ) { $history->rows[$i]['state'] = 3 === $i ? 'running' : 'blocked'; }
+    $last = $queue->enqueue_discovered( $site, journal_item( '13' ), '2' );
+    journal_check( is_array( $last ) && $limit + 2 === $last['id'], 'The final unfinished slot can still be filled.' );
+    $full = $history->rows;
+    foreach ( [ '14', '11' ] as $item_id ) {
+        $refused = $queue->enqueue_discovered( $site, journal_item( $item_id ), '3' );
+        journal_check( is_wp_error( $refused ) && 'nova_posting_queue_full' === $refused->get_error_code() && $full === $history->rows, 'A full mixed backlog defers both new and reopened work, retaining the checkpoint.' );
+    }
+    $observed = $queue->enqueue_discovered( $site, journal_item(), '3' );
+    $duplicate = $queue->enqueue_discovered( $site, journal_item( '13' ), '2' );
+    $queue->prune();
+    journal_check( 'complete' === $observed['state'] && json_decode( $successful_row['payload'], true ) === $observed['payload'] && $last === $duplicate && $full === $history->rows, 'A full backlog still supports exact receipt and in-flight replay.' );
+    $history->rows[3]['state'] = 'complete';
+    $reopened = $queue->enqueue_discovered( $site, journal_item( '11' ), '3' );
+    journal_check( 'attempt_check' === $reopened['phase'] && $retry['operation_id'] === $reopened['operation_id'] && '3' === $reopened['payload']['discovery_checkpoint'], 'Finishing one job allows a retained retry with the same operation.' );
+    $history->fail_count = true;
+    $refused = $queue->enqueue_discovered( $site, journal_item( '14' ), '3' );
+    journal_check( is_wp_error( $refused ) && 'nova_posting_storage' === $refused->get_error_code() && count( $history->rows ) === $limit + 2, 'An unreliable capacity read cannot authorize admission.' );
+    unset( $history, $queue, $full );
+}
 
 // A new scan arriving while the success receipt is awaiting ACK must not reopen it after ACK.
 $success_flight_db = new Posting_Jobs_Database(); $success_flight_jobs = new Nova_Bridge_Suite_Posting_Jobs( $success_flight_db );

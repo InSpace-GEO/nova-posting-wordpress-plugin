@@ -1,5 +1,5 @@
 === NOVA WordPress Plugin ===
-Stable tag: 1.16.0
+Stable tag: 1.17.0
 Requires at least: 6.9
 Requires PHP: 8.0
 License: Proprietary
@@ -10,6 +10,20 @@ Map existing layouts and publish NOVA deliveries to WordPress. Includes optional
 Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge Suite before activating the new plugin. Open Settings > NOVA Settings to configure layouts, the connection and optional modules.
 
 == Changelog ==
+
+= 1.17.0 =
+* Optionally use a dedicated service account for deliveries, independent of the author. Existing connections keep their current execution account until configured.
+* Enforce draft-only publishing through site configuration. Dedicated accounts respect local draft settings.
+* Manage credentials and image sources through site configuration. View both delivery URLs on the settings page.
+* Prevent duplicate signed notifications from starting redundant work. Report failed continuation attempts and keep scheduled recovery.
+* Completed work no longer counts against the delivery queue limit. Recovery records stay available.
+* Keep existing Page routes available when enabling Blog or Service. New Blog setups use the blog base. Preserve existing implicit Blog routes.
+* On new installations, only the enabled WooCommerce module requests category REST access. Upgrades keep previous category routes unless configured otherwise.
+* Skip localized settings during content writes and recover from interrupted shutdown batches.
+* Clean up delivery scheduling and rewrite caches on deactivation. Keep existing content, mappings and recovery history. Resolve PHP 8.4 notices in the Blog module.
+* Restrict secondary decoding of stored layout data. Update from the current repository and verify new release packages.
+* Install from a version tag with Composer and keep the existing WordPress plugin directory.
+* Ordinary page visits no longer start delivery checks or synchronize NOVA Blog and Service templates. Connection saves, administrator requests, scheduled tasks, WP-CLI and incoming deliveries still support background processing.
 
 = 1.16.0 =
 * New media imports use available image labels for descriptive filenames and titles, including mapped alt text on older deliveries. Attachment slugs stay separate from page titles.

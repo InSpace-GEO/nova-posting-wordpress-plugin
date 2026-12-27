@@ -218,6 +218,14 @@ final class Nova_Bridge_Suite_Rule_Writer {
         $copy = $plan; unset( $copy['plan_digest'] );
         if ( ( $plan['format'] ?? '' ) !== self::FORMAT || $operation !== ( $plan['operation_id'] ?? '' ) || ! self::uuid( $operation ) || self::digest( $copy ) !== ( $plan['plan_digest'] ?? '' ) || Nova_Bridge_Suite_Content_Rules::digest( $plan['profile'] ) !== $plan['profile_digest'] ) { self::fail( 'plan_identity', 'The frozen native plan changed. Reconcile its retained operation before writing.' ); }
     }
+    /** An orphaned reservation still belongs to the original digest. */
+    public static function can_replan( array $plan, string $operation ) {
+        return self::guard( static function () use ( $plan, $operation ) {
+            global $wpdb;
+            self::assert_plan( $plan, $operation );
+            return null === self::option( self::operation_key( $operation ) ) && empty( $wpdb->last_error ) && ! self::reserved_post( $plan );
+        } );
+    }
     private static function result( array $record ): array {
         $id = (int) $record['post_id'];
         $result = [ 'post_id' => $id, 'cms_post_status' => get_post_status( $id ), 'status' => get_post_status( $id ), 'edit_url' => get_edit_post_link( $id, 'raw' ), 'url' => get_permalink( $id ), 'operation_uuid' => $record['plan']['operation_id'], 'native_digest' => $record['native_digest'], 'warnings' => $record['plan']['warnings'] ];
@@ -277,6 +285,7 @@ final class Nova_Bridge_Suite_Rule_Writer {
                     if ( $found ) { $record['post_id'] = $found; $record['state'] = 'reserved'; self::checkpoint( $key, $record ); }
                     elseif ( $record['state'] === 'creating' ) { self::fail( 'create_unknown', 'A previous creation attempt has no uniquely verified reservation. Reconcile it before creating another draft.' ); }
                     else {
+                        if ( isset( $plan['delivery_identity'] ) && ! Nova_Bridge_Suite_Posting_Actor::can_reserve( $author, $plan['post_type'] ) ) { self::fail( 'permission', 'The execution account cannot create a draft for this author.' ); }
                         if ( $plan['route'] && get_page_by_path( $plan['route']['path'], OBJECT, $plan['post_type'] ) ) { self::fail( 'url_occupied', 'Another page acquired this delivery path before creation.' ); }
                         if ( isset( $plan['delivery_identity'] ) ) { self::checkpoint( self::association_key( $plan['delivery_identity']['site_id'], $plan['delivery_identity']['url_id'] ), $plan['delivery_identity'] + [ 'state' => 'pending', 'operation_id' => $operation, 'post_id' => 0 ] ); }
                         $record['state'] = 'creating'; self::checkpoint( $key, $record );

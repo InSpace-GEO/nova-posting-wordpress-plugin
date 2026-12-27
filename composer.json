@@ -1,0 +1,10 @@
+{
+    "name": "inspace-geo/nova-wordpress-plugin",
+    "description": "Map NOVA content to native WordPress layouts and receive publishing deliveries.",
+    "type": "wordpress-plugin",
+    "license": "proprietary",
+    "require": {
+        "php": ">=8.0",
+        "composer/installers": "^2.0"
+    }
+}

@@ -321,6 +321,14 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
         $copy = $plan; unset( $copy['plan_digest'] );
         if ( ( $plan['format'] ?? '' ) !== self::FORMAT || $operation !== ( $plan['operation_id'] ?? '' ) || ! Nova_Bridge_Suite_Posting_Protocol::uuid( $operation ) || self::digest( $copy ) !== ( $plan['plan_digest'] ?? '' ) ) { self::fail( 'plan_identity', 'The retained native plan or operation identity changed.' ); }
     }
+    /** An orphaned reservation still belongs to the original digest. */
+    public static function can_replan( array $plan, string $operation ) {
+        return self::guard( static function () use ( $plan, $operation ) {
+            global $wpdb;
+            self::assert_plan( $plan, $operation );
+            return null === self::option( self::operation_key( $operation ) ) && empty( $wpdb->last_error ) && ! self::reserved_post( $plan );
+        } );
+    }
     public static function inspect_elementor( array $plan, string $operation ) {
         return self::guard( static function () use ( $plan, $operation ) {
             self::assert_plan( $plan, $operation );
@@ -488,6 +496,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
                     if ( $found ) { $record['post_id'] = $found; $record['state'] = 'reserved'; self::checkpoint( $key, $record ); }
                     elseif ( $record['state'] === 'creating' ) { self::fail( 'create_unknown', 'An uncertain creation has no unique reservation. Inspect it before trying again.' ); }
                     else {
+                        if ( ! Nova_Bridge_Suite_Posting_Actor::can_reserve( $author, $plan['post_type'] ) ) { self::fail( 'permission', 'The execution account cannot create a draft for this author.' ); }
                         if ( $plan['association_before'] && ! self::deleted_demo( $plan['association_before'], $plan['target']['target_url'] ) ) {
                             self::fail( 'target_changed', 'The previous demo page is no longer eligible for replacement.' );
                         }

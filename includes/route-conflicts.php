@@ -5,6 +5,73 @@
 
 defined( 'ABSPATH' ) || exit;
 
+/** Only an exact native Page path can take priority over a managed post type. */
+function nova_bridge_suite_route_has_page( string $path ): bool {
+	// Passing an array keeps attachments out of get_page_by_path().
+	$page = get_page_by_path( $path, OBJECT, [ 'page' ] );
+	if ( ! ( $page instanceof WP_Post ) ) {
+		return false;
+	}
+	$status = get_post_status_object( $page->post_status );
+	return ! empty( $status->public ) || ! empty( $status->private );
+}
+
+/**
+ * Keep the post type, REST base and existing individual URLs when a Page owns
+ * the archive URL. Cached rewrites and hierarchical child routes also need
+ * an exact request check until WordPress next rebuilds its rewrite rules.
+ *
+ * @return string|false Archive slug or false when the Page owns the base.
+ */
+function nova_bridge_suite_register_archive_base( string $type, string $base ) {
+	$module = 'service_page' === $type ? 'service_page_cpt' : 'custom_post_types';
+	if ( ! nova_wordpress_uses_new_module_routes( $module ) ) {
+		// Moving a live archive or a single to a matching Page on upgrade can
+		// change public URLs or produce anonymous 404s when the Page is private.
+		if ( is_admin() ) {
+			add_action( 'admin_notices', static function () use ( $base ): void {
+				if ( current_user_can( 'manage_options' ) && nova_bridge_suite_route_has_page( $base ) ) {
+					echo '<div class="notice notice-warning"><p>' . esc_html( sprintf(
+						/* translators: %s: occupied URL base. */
+						__( 'A WordPress Page and an existing NOVA archive share /%s/. NOVA kept the existing routes. Change the slug in the Page editor or choose a different base in the NOVA module settings.', 'nova-bridge-suite' ),
+						$base
+					) ) . '</p></div>';
+				}
+			} );
+		}
+		return $base;
+	}
+	$occupied = nova_bridge_suite_route_has_page( $base );
+	if ( ! $occupied ) {
+		return $base;
+	}
+
+	add_filter( 'request', static function ( array $vars ) use ( $type, $base ): array {
+		global $wp;
+		if ( $type !== ( $vars['post_type'] ?? '' ) || empty( $wp->request ) ) {
+			return $vars;
+		}
+		$path = trim( $wp->request, '/' );
+		if ( $base !== $path && ( ! str_starts_with( $path, $base . '/' ) || ! nova_bridge_suite_route_has_page( $path ) ) ) {
+			return $vars;
+		}
+		unset( $vars['post_type'], $vars[$type], $vars['name'], $vars['p'], $vars['attachment'], $vars['attachment_id'], $vars['error'] );
+		$vars['pagename'] = $path;
+		return $vars;
+	}, 20 );
+
+	add_action( 'admin_notices', static function () use ( $base ): void {
+		if ( current_user_can( 'manage_options' ) ) {
+			echo '<div class="notice notice-warning"><p>' . esc_html( sprintf(
+				/* translators: %s: occupied URL base. */
+				__( 'A WordPress page uses /%s/. NOVA has left that page in place and disabled the archive at that URL. Choose a different base slug to enable the archive.', 'nova-bridge-suite' ),
+				$base
+			) ) . '</p></div>';
+		}
+	} );
+	return false;
+}
+
 if ( ! function_exists( 'nova_bridge_suite_normalize_route_base' ) ) {
 	function nova_bridge_suite_normalize_route_base( $value ): string {
 		$value = trim( (string) $value );

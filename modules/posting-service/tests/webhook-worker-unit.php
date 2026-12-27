@@ -19,6 +19,12 @@ function wp_verify_nonce( $nonce, $action ) { return 'fixture-nonce' === $nonce 
 function get_option( $key, $fallback = false ) { return $GLOBALS['wake_options'][$key] ?? $fallback; }
 function update_option( $key, $value, ...$args ) { $GLOBALS['wake_options'][$key] = $value; return true; }
 function delete_option( $key ) { unset( $GLOBALS['wake_options'][$key] ); }
+function wp_cache_delete( $key, $group ) {
+    $GLOBALS['cleared'][] = $key;
+    if ( Nova_Bridge_Suite_Posting_Settings::OPTION === $key && isset( $GLOBALS['refresh_settings'] ) ) {
+        $refresh = $GLOBALS['refresh_settings']; unset( $GLOBALS['refresh_settings'] ); $refresh();
+    }
+}
 function wp_next_scheduled( $hook ) { return $GLOBALS['wake_cron'][$hook] ?? false; }
 function wp_schedule_single_event( $at, $hook ) { $GLOBALS['wake_cron'][$hook] = $at; return true; }
 function wp_clear_scheduled_hook( $hook ) { unset( $GLOBALS['wake_cron'][$hook] ); return 1; }
@@ -38,7 +44,8 @@ class Nova_Bridge_Suite_Mapped_Writer extends Contract_Test_Writer {}
 class Wake_Store extends Contract_Test_Store {
     public $state = [ 'cursor' => null, 'cycle_started' => 0, 'last_completed' => 0, 'next_attempt' => 0, 'consumed_sequence' => 0, 'wake_sequence' => 0, 'failures' => 0, 'last_error' => '', 'connection_key' => '', 'suspended' => false, 'auth_status' => 0 ];
     public $row; public $claims = 0; public $pruned = 0; public $claim_error = false;
-    public function lock( $key ) { if ( isset( $this->locks[$key] ) ) { return new WP_Error( 'fixture_busy' ); } return parent::lock( $key ); }
+    public $attempted_locks = [];
+    public function lock( $key ) { $this->attempted_locks[] = $key; if ( isset( $this->locks[$key] ) ) { return new WP_Error( 'fixture_busy' ); } return parent::lock( $key ); }
     public function request_discovery( $site ) { ++$this->state['wake_sequence']; return true; }
     public function discovery_state( $site ) { return $this->state; }
     public function save_discovery_state( $site, $state ) { $state['wake_sequence'] = $this->state['wake_sequence']; $this->state = $state; return true; }
@@ -86,6 +93,7 @@ class Wake_Server extends Contract_Test_Server {
     }
 }
 require dirname( __DIR__ ) . '/includes/class-nova-bridge-suite-posting-delivery.php';
+require dirname( __DIR__ ) . '/includes/class-nova-bridge-suite-posting-connection.php';
 function wake_fixture( array $patch = [] ) {
     Contract_Test_Writer::reset();
     $f = nova_contract_fixture(); $f['connection'] = array_merge( $f['connection'], $patch );
@@ -98,7 +106,14 @@ function wake_fixture( array $patch = [] ) {
     $request->headers = [ 'x-nova-timestamp' => $timestamp, 'x-nova-signature' => 'sha256=' . hash_hmac( 'sha256', $timestamp . '.' . $request->body, $f['connection']['webhook_secret'] ), 'x-wp-nonce' => 'fixture-nonce' ];
     return [ $store, $server, $request ];
 }
+/** A new sender notification can refer to the same content and version. */
+function wake_resign( $request ) {
+    $stamp = (string) ( (int) $request->headers['x-nova-timestamp'] + 1 );
+    $request->headers['x-nova-timestamp'] = $stamp;
+    $request->headers['x-nova-signature'] = 'sha256=' . hash_hmac( 'sha256', $stamp . '.' . $request->body, Nova_Bridge_Suite_Posting_Settings::connection()['webhook_secret'] );
+}
 function wake_run( $request ) {
+    wake_resign( $request );
     $answer = Nova_Bridge_Suite_Posting_Delivery::ready( $request );
     delivery_check( ! is_wp_error( $answer ) && 202 === $answer->status, 'Signed wake is acknowledged.' );
     Nova_Bridge_Suite_Posting_Delivery::run_queued();
@@ -111,8 +126,10 @@ delivery_check( 202 === $answer->status && 1 === $store->state['wake_sequence'] 
 $queued = new ReflectionProperty( Nova_Bridge_Suite_Posting_Delivery::class, 'run_queued' );
 if ( PHP_VERSION_ID < 80100 ) { $queued->setAccessible( true ); }
 $queued->setValue( null, false );
-wake_run( $request );
-delivery_check( 'complete' === $store->row['state'] && 1 === Contract_Test_Writer::$apply, 'An explicitly supplied second notification recovers a lost shutdown and publishes once.' );
+$again = Nova_Bridge_Suite_Posting_Delivery::ready( $request );
+delivery_check( 202 === $again->status && 1 === $store->state['wake_sequence'] && ! $queued->getValue() && ! empty( $GLOBALS['wake_cron'] ), 'An exact retry after shutdown loss leaves one durable wake and its backstop.' );
+Nova_Bridge_Suite_Posting_Delivery::cron_run();
+delivery_check( 'complete' === $store->row['state'] && 1 === Contract_Test_Writer::$apply, 'The backstop recovers a lost shutdown and publishes once without another notification.' );
 $diagnostic = get_option( Nova_Bridge_Suite_Posting_Delivery::LAST_RUN_OPTION );
 delivery_check( $diagnostic['completed'] && true === $diagnostic['successful'] && 1 === $diagnostic['jobs_claimed'] && 'complete' === $diagnostic['last_job']['state'] && 'none' === $diagnostic['last_job']['recovery_action'], 'Real worker diagnostics count the successful claim and completed native work.' );
 delivery_check( 'idle' === $diagnostic['follow_up'] && null === $diagnostic['next_run_at'] && [] === $GLOBALS['wake_cron'], 'A run that leaves nothing pending schedules no follow-up.' );
@@ -122,7 +139,7 @@ $posts = $server->posts; wake_run( $request );
 delivery_check( $posts === $server->posts && 1 === Contract_Test_Writer::$apply, 'Repeated same-content notification cannot replay a completed CMS write or produce new receipts.' );
 
 [ $store, $server, $request ] = wake_fixture();
-$server->on_discovery = static function () use ( $request ) { Nova_Bridge_Suite_Posting_Delivery::ready( $request ); Nova_Bridge_Suite_Posting_Delivery::run_queued(); };
+$server->on_discovery = static function () use ( $request ) { wake_resign( $request ); Nova_Bridge_Suite_Posting_Delivery::ready( $request ); Nova_Bridge_Suite_Posting_Delivery::run_queued(); };
 wake_run( $request );
 delivery_check( 2 === $store->state['wake_sequence'] && 1 === $store->state['consumed_sequence'] && 1 === $store->claims && 1 === Contract_Test_Writer::$apply, 'A concurrent wake survives discovery save; recursive runner entry cannot create a second write.' );
 wake_run( $request );

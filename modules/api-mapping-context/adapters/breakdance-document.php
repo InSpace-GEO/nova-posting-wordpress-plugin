@@ -1,45 +1,23 @@
 <?php
 /** Native breakdance layout helpers used by the recipe adapter. */
 if ( ! defined( 'ABSPATH' ) ) { exit; }
+require_once __DIR__ . '/class-meta-decoder.php';
 
 final class Nova_Mapping_Breakdance_Document {
     public static function decode_breakdance_tree( $raw ) {
-        if ( empty( $raw ) ) {
+        if ( empty( $raw ) || ! Nova_Mapping_Meta_Decoder::decode( $raw, $decoded ) ) {
             return null;
         }
 
-        $original_raw = $raw;
-        $decoded      = null;
-
-        // 1) If it's already an array, trust it.
-        if ( is_array( $raw ) ) {
-            $decoded = $raw;
-        } else {
-            // 2) Try WordPress-style serialization.
-            $maybe_unserialized = maybe_unserialize( $raw );
-            if ( is_array( $maybe_unserialized ) ) {
-                $decoded = $maybe_unserialized;
-            } else {
-                // 3) Treat as JSON (with some forgiveness).
-                $json_candidate = (string) $maybe_unserialized;
-                if ( '' === trim( $json_candidate ) ) {
-                    return null;
-                }
-
-                $decoded = json_decode( $json_candidate, true );
-
-                if ( ! is_array( $decoded ) ) {
-                    // Try again after un-slashing and trimming quotes.
-                    $stripped = trim( $json_candidate, "\"'" );
-                    $stripped = stripslashes( $stripped );
-                    $decoded  = json_decode( $stripped, true );
-                }
-
-                if ( ! is_array( $decoded ) ) {
-                    return null;
-                }
+        $original_raw = is_array( $raw ) ? $decoded : $raw;
+        if ( is_string( $decoded ) ) {
+            $json = $decoded;
+            $decoded = json_decode( $json, true );
+            if ( ! is_array( $decoded ) ) {
+                $decoded = json_decode( stripslashes( trim( $json, "\"'" ) ), true );
             }
         }
+        if ( ! is_array( $decoded ) ) { return null; }
 
         // Case 1: tree_json_string wrapper (most common).
         if ( isset( $decoded['tree_json_string'] ) && is_string( $decoded['tree_json_string'] ) ) {
@@ -189,18 +167,14 @@ final class Nova_Mapping_Breakdance_Document {
 
     public static function normalize_breakdance_meta_value( $value ) {
         // Convert arrays or serialized arrays to JSON.
-        if ( is_array( $value ) ) {
-            $value = wp_json_encode( $value );
+        if ( ! Nova_Mapping_Meta_Decoder::decode( $value, $plain ) ) { return ''; }
+        if ( is_array( $plain ) ) {
+            $value = wp_json_encode( $plain );
         } elseif ( is_string( $value ) ) {
-            $maybe_unserialized = maybe_unserialize( $value );
-
-            if ( is_array( $maybe_unserialized ) ) {
-                $value = wp_json_encode( $maybe_unserialized );
-            } else {
-                $decoded = json_decode( $value, true );
-                if ( JSON_ERROR_NONE === json_last_error() && is_array( $decoded ) ) {
-                    $value = wp_json_encode( $decoded );
-                }
+            // Preserve a serialized JSON string as supplied, including empty object shapes.
+            $decoded = json_decode( $value, true );
+            if ( JSON_ERROR_NONE === json_last_error() && is_array( $decoded ) ) {
+                $value = wp_json_encode( $decoded );
             }
         }
 

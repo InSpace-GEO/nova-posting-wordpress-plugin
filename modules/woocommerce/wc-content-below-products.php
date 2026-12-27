@@ -13,6 +13,11 @@ class WCCBP_Content_Below_Products {
 	const VERSION  = '1.0.3';
 
 	public static function init() {
+		// Expose the native category route only when this optional module is loaded.
+		add_filter( 'woocommerce_taxonomy_args_product_cat', static function ( $args ) {
+			$args['show_in_rest'] = true;
+			return $args;
+		} );
 		add_action( 'init', array( __CLASS__, 'register_term_meta' ), 20 );
 		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue_editor_assets' ) );
 		add_action( 'product_cat_add_form_fields', array( __CLASS__, 'render_add_field' ) );

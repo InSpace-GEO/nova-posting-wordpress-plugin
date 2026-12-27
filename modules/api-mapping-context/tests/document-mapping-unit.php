@@ -20,6 +20,7 @@ function __( $value, $domain = '' ) { return $value; }
 function apply_filters( $name, $value, ...$args ) { return $value; }
 function wp_unslash( $value ) { return stripslashes( $value ); }
 function maybe_unserialize( $value ) { return is_string( $value ) && str_starts_with( $value, 'a:' ) ? unserialize( $value ) : $value; }
+function is_serialized( $value ) { return is_string( $value ) && str_starts_with( $value, 'a:' ); }
 function sanitize_text_field( $value ) { return strip_tags( (string) $value ); }
 function get_post( $id ) { return $GLOBALS['posts'][$id] ?? null; }
 function get_term( $id, $taxonomy ) { $term = $GLOBALS['terms'][$id] ?? null; return $term && $term->taxonomy === $taxonomy ? $term : null; }

@@ -11,7 +11,7 @@ def build(root, output):
     slug = "nova-wordpress-plugin"
     entry = (root / (slug + ".php")).read_text(encoding="utf-8")
     version = re.search(r"^ \* Version: (\d+\.\d+\.\d+)$", entry, re.MULTILINE).group(1)
-    runtime = [root / name for name in (slug + ".php", "readme.txt", "LICENSE.txt", "wpml-config.xml")]
+    runtime = [root / name for name in (slug + ".php", "uninstall.php", "readme.txt", "LICENSE.txt", "wpml-config.xml")]
     for directory in ("includes", "modules"):
         runtime.extend(p for p in (root / directory).rglob("*") if p.is_file() and "tests" not in p.relative_to(root).parts)
     output.mkdir(parents=True, exist_ok=True)
@@ -39,6 +39,7 @@ def build(root, output):
         "version": version,
         "requires": re.search(r"^ \* Requires at least: ([\d.]+)$", entry, re.MULTILINE).group(1),
         "requires_php": re.search(r"^ \* Requires PHP: ([\d.]+)$", entry, re.MULTILINE).group(1),
+        "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
     }
     (output / "wordpress-update.json").write_text(json.dumps(manifest) + "\n", encoding="utf-8")
     return archive

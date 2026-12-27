@@ -360,10 +360,10 @@ final class Plugin {
 	}
 
 	/**
-	 * Deactivation tasks: flush rewrites.
+	 * Rebuild the generated rules on the next request without the service CPT.
 	 */
 	public static function deactivate(): void {
-		\flush_rewrite_rules();
+		\delete_option( 'rewrite_rules' );
 	}
 
 	/**
@@ -375,7 +375,7 @@ final class Plugin {
 		$args = [
 			'labels'             => $labels,
 			'public'             => true,
-			'has_archive'        => $base,
+			'has_archive'        => \nova_bridge_suite_register_archive_base( self::CPT, $base ),
 			'hierarchical'       => true,
 			'publicly_queryable' => true,
 			'show_ui'            => true,
@@ -441,6 +441,23 @@ final class Plugin {
 	private function normalize_base_slug_value( $value ): string {
 		$slug = \sanitize_title_with_dashes( (string) $value );
 		return '' === $slug ? self::BASE_SLUG : $slug;
+	}
+
+	/** Preserve an existing base on unrelated saves, and check new destinations before switching. */
+	public function sanitize_base_slug( $value ): string {
+		$current = $this->get_base_slug();
+		if ( ! is_string( $value ) ) {
+			return $current;
+		}
+		$slug    = $this->normalize_base_slug_value( $value );
+		if ( $current !== $slug ) {
+			$conflict = \nova_bridge_suite_find_route_base_conflict( $slug, [ 'exclude_post_types' => [ self::CPT ] ] );
+			if ( null !== $conflict ) {
+				\add_settings_error( self::OPTION_SLUG, 'service_cpt_slug_conflict', \esc_html( $conflict['message'] ) );
+				return $current;
+			}
+		}
+		return $slug;
 	}
 
 	public function handle_slug_option_add( string $option, $value ): void {
@@ -5825,7 +5842,7 @@ final class Plugin {
 
 	public function register_settings(): void {
 		\register_setting( 'service-cpt', self::OPTION_SLUG, [
-			'sanitize_callback' => 'sanitize_title_with_dashes',
+			'sanitize_callback' => [ $this, 'sanitize_base_slug' ],
 		] );
 		\register_setting( 'service-cpt', self::OPTION_SINGULAR, [
 			'sanitize_callback' => 'sanitize_text_field',

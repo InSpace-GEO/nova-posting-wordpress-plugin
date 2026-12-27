@@ -14,6 +14,7 @@ use WP_Post;
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
+require_once dirname( __DIR__ ) . '/class-meta-decoder.php';
 
 /**
  * Provides helper methods for fetching and mutating Elementor pages.
@@ -673,12 +674,7 @@ class Elementor_Service {
 
 		$raw = get_post_meta( $post_id, '_elementor_data', true );
 
-		if ( is_array( $raw ) ) {
-			$this->last_document_source = 'meta:array';
-			return $raw;
-		}
-
-		if ( ! is_string( $raw ) ) {
+		if ( ! \Nova_Mapping_Meta_Decoder::decode( $raw, $plain ) || ( ! is_string( $plain ) && ! is_array( $plain ) ) ) {
 			return new WP_Error(
 				'seor_eb_invalid_elementor_meta',
 				__( 'Stored Elementor document is unreadable.', 'nova-bridge-suite' ),
@@ -689,7 +685,12 @@ class Elementor_Service {
 			);
 		}
 
-		$raw_json = trim( $raw );
+		if ( is_array( $plain ) ) {
+			$this->last_document_source = is_array( $raw ) ? 'meta:array' : 'meta:serialized';
+			return $plain;
+		}
+
+		$raw_json = trim( $plain );
 
 		if ( '' === $raw_json ) {
 			return new WP_Error(
@@ -699,17 +700,10 @@ class Elementor_Service {
 			);
 		}
 
-		$maybe_unserialized = maybe_unserialize( $raw_json );
-
-		if ( is_array( $maybe_unserialized ) ) {
-			$this->last_document_source = 'meta:serialized';
-			return $maybe_unserialized;
-		}
-
 		$decoded = $this->decode_json_array_string( $raw_json, $used_unslashed_fallback );
 
 		if ( is_array( $decoded ) ) {
-			$this->last_document_source = $used_unslashed_fallback ? 'meta:json-unslashed' : 'meta:json';
+			$this->last_document_source = $plain !== $raw ? 'meta:serialized' : ( $used_unslashed_fallback ? 'meta:json-unslashed' : 'meta:json' );
 			return $decoded;
 		}
 

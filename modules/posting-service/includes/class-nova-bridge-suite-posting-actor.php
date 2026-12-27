@@ -34,6 +34,48 @@ final class Nova_Bridge_Suite_Posting_Actor {
         return self::can_post( $user, self::publishing_types() );
     }
 
+    /** null leaves this site unchanged. Zero means an invalid configuration, never a fallback. */
+    public static function configured_id(): ?int {
+        if ( ! defined( 'NOVA_POSTING_ACTOR_USER_ID' ) ) { return null; }
+        $id = NOVA_POSTING_ACTOR_USER_ID;
+        if ( is_multisite() ) {
+            if ( ! is_array( $id ) ) { return 0; }
+            $site = get_current_blog_id();
+            if ( ! array_key_exists( $site, $id ) ) { return null; }
+            $id = $id[$site];
+        }
+        if ( ! is_int( $id ) && ! is_string( $id ) ) { return 0; }
+        return (int) $id > 0 && (string) (int) $id === (string) $id ? (int) $id : 0;
+    }
+
+    /** A dedicated actor must belong to this site, even on networks with super administrators. */
+    public static function dedicated_eligible( int $id ): bool {
+        if ( $id < 1 || ! is_user_member_of_blog( $id, get_current_blog_id() ) ) { return false; }
+        if ( is_multisite() && is_super_admin( $id ) ) { return false; }
+        $user = get_userdata( $id );
+        if ( ! $user ) { return false; }
+        // Check effective grants, including custom roles with administrative capabilities.
+        foreach ( [
+            'manage_options', 'activate_plugins', 'install_plugins', 'update_plugins', 'edit_plugins',
+            'edit_themes', 'edit_users', 'create_users', 'promote_users', 'delete_users', 'manage_network',
+            'delete_plugins', 'update_core', 'install_themes', 'update_themes', 'delete_themes', 'switch_themes', 'edit_theme_options', 'remove_users',
+            'manage_network_users', 'manage_network_plugins', 'manage_network_themes', 'manage_network_options',
+        ] as $cap ) {
+            if ( user_can( $user, $cap ) ) { return false; }
+        }
+        return self::can_post( $user, self::publishing_types() );
+    }
+
+    /** A dedicated user must be able to edit a draft attributed to someone else before reserving it. */
+    public static function can_reserve( int $author, string $post_type ): bool {
+        $id = self::configured_id();
+        if ( null === $id ) { return true; }
+        if ( ! $id || get_current_user_id() !== $id ) { return false; }
+        if ( $id === $author ) { return true; }
+        $type = get_post_type_object( $post_type );
+        return ! empty( $type->cap->edit_others_posts ) && current_user_can( $type->cap->edit_others_posts );
+    }
+
     /** Attribution requires an active site member, independently of publishing capabilities. */
     public static function author_eligible( int $id ): bool {
         if ( $id < 1 || ! is_user_member_of_blog( $id, get_current_blog_id() ) ) { return false; }

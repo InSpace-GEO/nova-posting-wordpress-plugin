@@ -6,3 +6,8 @@
 *.webp binary
 *.mo binary
 *.svg -text
+
+# Exclude development files from git archives, including module test suites.
+tests export-ignore
+/tools export-ignore
+/docs export-ignore

@@ -190,6 +190,20 @@ check( $created_job['state'] === 'complete' && $created_job['phase'] === 'commit
 check( $created_job['payload']['native_writer'] === 'local_rules' && $created_job['target_id'] === 10 && $store->locks === [], 'Default dispatch retains writer identity and releases URL-scoped locks.' );
 check( $posts[10]->post_status === 'draft' && $created_job['payload']['result']['cms_post_status'] === 'draft', 'Success receipt preserves the requested draft status and does not claim public visibility.' );
 
+reset_native(); [ $fixture, $store, $client ] = worker_fixture( $p ); $worker = new Nova_Bridge_Suite_Posting_Worker( $fixture['connection'], $store, $client );
+$store->fail_phase = 'applying';
+check( is_wp_error( $worker->process( $fixture['job'] ) ) && 'planned' === $store->saved['phase'] && ! $inserts, 'Capture the last durable checkpoint before native work.' );
+$unstarted = json_decode( json_encode( $store->saved ), true );
+$current_plan = $unstarted['payload']['plan'];
+$legacy = $current_plan; unset( $legacy['plan_digest'] ); $legacy['provider']['bridge'] = '1.15.4';
+$legacy['plan_digest'] = hash( 'sha256', Nova_Bridge_Suite_Writing_Adapter::canonical_json( $legacy ) );
+$unstarted['payload']['plan'] = $legacy;
+$store->fail_phase = '';
+unset( $options['nova_bridge_content_rules_v1'] );
+$upgraded = result( $worker->process( $unstarted ) );
+check( 'complete' === $upgraded['state'] && $current_plan === $upgraded['payload']['plan'] && 1 === $inserts && 1 === $native_saves, 'A plugin-only upgrade keeps the frozen local rules and writes once even after a binding edit.' );
+check( false === Nova_Bridge_Suite_Rule_Writer::can_replan( $legacy, $unstarted['operation_id'] ), 'An existing native operation prevents a rule-plan replacement.' );
+
 reset_native(); [ $fixture, $store, $client ] = worker_fixture( $p, false ); $worker = new Nova_Bridge_Suite_Posting_Worker( $fixture['connection'], $store, $client ); result( $worker->process( $fixture['job'] ) );
 check( $inserts === 0 && end( $client->events )['kind'] === 'publication_failed', 'An unmapped site without explicit local opt-in cannot create a page.' );
 reset_native(); [ $fixture, $store, $client ] = worker_fixture( $p, true, true ); $worker = new Nova_Bridge_Suite_Posting_Worker( $fixture['connection'], $store, $client ); result( $worker->process( $fixture['job'] ) );
@@ -241,5 +255,15 @@ $fixture = nova_contract_fixture( [ 'content' => $test_snapshot ] ); $client->fi
 $worker = new Nova_Bridge_Suite_Posting_Worker( $fixture['connection'], $store, $client );
 $test_job = result( $worker->process( $fixture['job'] ) );
 check( $test_job['state'] === 'complete' && $test_job['payload']['result']['cms_post_status'] === 'draft', 'Worker receipts confirm the application test item was committed as draft.' );
+// The administrator's interactive Create draft action shares the writer with delivery.
+function is_multisite() { return false; }
+define( 'NOVA_POSTING_ACTOR_USER_ID', 2 );
+$restricted_member = 2;
+reset_native();
+$manual = result( Nova_Bridge_Suite_Rule_Writer::create_draft( $p, $i, op( 403 ) ) );
+check( 1 === $inserts && 1 === $posts[$manual['post_id']]->post_author && 'draft' === $manual['cms_post_status'], 'A dedicated delivery account leaves administrator-created drafts attributed to the logged-in user.' );
+reset_native();
+$automatic = result( Nova_Bridge_Suite_Rule_Writer::plan( snapshot(), config( $p ), [ 'operation_id' => op( 404 ) ] ) );
+check( is_wp_error( Nova_Bridge_Suite_Rule_Writer::apply( $automatic, op( 404 ) ) ) && ! $inserts, 'The same administrator cannot reserve a delivery on behalf of the dedicated account.' );
 echo 'PASS ' . $checks . " rule-writer native lifecycle checks.\n";
 }

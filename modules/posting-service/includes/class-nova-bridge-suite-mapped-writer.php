@@ -472,9 +472,19 @@ final class Nova_Bridge_Suite_Mapped_Writer {
     }
     private static function operation_key( string $operation_id ): string { return Nova_WordPress_Environment::key( '_nova_writer_op_' . hash( 'sha256', $operation_id ) ); }
     private static function content_key( string $site_id, string $content_id ): string { return Nova_WordPress_Environment::key( '_nova_writer_content_' . hash( 'sha256', $site_id . "\0" . $content_id ) ); }
-    private static function target_fence( int $post_id ): ?array {
+    /** Read-only under the worker's target lock. Recovery can finalize a prior write. */
+    public static function can_replan( array $plan, string $operation_id ) {
+        return self::guard( static function () use ( $plan, $operation_id ) {
+            self::assert_plan( $plan, $operation_id );
+            if ( self::marker( self::operation_key( $operation_id ) ) ) { return false; }
+            $content = self::marker( self::content_key( $plan['site_id'], $plan['content_id'] ) );
+            $fence = self::target_fence( $plan['source_post_id'], false );
+            return ( $content['record']['operation_id'] ?? null ) !== $operation_id && ( $fence['record']['operation_id'] ?? null ) !== $operation_id;
+        } );
+    }
+    private static function target_fence( int $post_id, bool $lock = true ): ?array {
         global $wpdb;
-        $rows = self::rows( $wpdb->prepare( 'SELECT meta_id, post_id, meta_value FROM ' . self::table( 'postmeta' ) . ' WHERE post_id = %d AND meta_key = %s ORDER BY meta_id FOR UPDATE', $post_id, '_nova_writer_target_fence_v1' ) );
+        $rows = self::rows( $wpdb->prepare( 'SELECT meta_id, post_id, meta_value FROM ' . self::table( 'postmeta' ) . ' WHERE post_id = %d AND meta_key = %s ORDER BY meta_id' . ( $lock ? ' FOR UPDATE' : '' ), $post_id, '_nova_writer_target_fence_v1' ) );
         if ( count( $rows ) > 1 ) { self::fail( 'target_fence', 'The native target has ambiguous version fences.' ); }
         if ( ! $rows ) { return null; }
         $record = json_decode( $rows[0]['meta_value'], true );

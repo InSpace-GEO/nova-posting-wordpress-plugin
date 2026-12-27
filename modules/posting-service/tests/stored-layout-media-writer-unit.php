@@ -6,7 +6,10 @@ require __DIR__ . '/stored-layout-writer-unit.php';
 function get_post_thumbnail_id( $id ) { return (int) get_post_meta( $id, '_thumbnail_id', true ); }
 function set_post_thumbnail( $id, $attachment ) { if ( ! empty( $GLOBALS['drop_thumbnail'] ) ) { return false; } return update_post_meta( $id, '_thumbnail_id', $attachment ); }
 function delete_post_thumbnail( $id ) { return delete_post_meta( $id, '_thumbnail_id' ); }
-function wp_http_validate_url( $url ) { return str_starts_with( $url, 'https://images.example.test/' ) ? $url : false; }
+function wp_http_validate_url( $url ) {
+    $GLOBALS['media_validations'][] = $url;
+    return str_starts_with( $url, 'https://images.example.test/' ) ? $url : false;
+}
 function wp_tempnam( $name ) { return tempnam( sys_get_temp_dir(), 'nova-media-test-' ); }
 function wp_safe_remote_get( $url, $args ) { ++$GLOBALS['media_downloads']; if ( $GLOBALS['bad_image'] ) { return new WP_Error( 'download', 'Unavailable image' ); } file_put_contents( $args['filename'], base64_decode( 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6Y6IAAAAASUVORK5CYII=' ) ); return [ 'status' => 200 ]; }
 function wp_remote_retrieve_response_code( $r ) { return $r['status'] ?? 0; }
@@ -16,6 +19,7 @@ function wp_get_attachment_metadata( $id ) { return [ 'width' => 1, 'height' => 
 function wp_generate_attachment_metadata( $id, $file ) { return [ 'width' => 1, 'height' => 1 ]; }
 function wp_update_attachment_metadata( $id, $data ) { return true; }
 function apply_filters( $name, $value, ...$args ) {
+    if ( 'nova_media_allowed_hosts' === $name ) { return $GLOBALS['media_policy'] ?? $value; }
     if ( 'wpml_element_language_details' === $name && 'attachment' === $args[0]['element_type'] ) {
         return $GLOBALS['media_languages'][$args[0]['element_id']] ?? null;
     }

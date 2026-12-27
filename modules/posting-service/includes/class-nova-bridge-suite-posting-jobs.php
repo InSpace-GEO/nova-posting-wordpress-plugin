@@ -6,6 +6,7 @@ require_once __DIR__ . '/class-nova-bridge-suite-option-journal.php';
 
 class Nova_Bridge_Suite_Posting_Jobs {
     public const PROTOCOL = 'nova.delivery-snapshot/v1';
+    // Admission limit on unfinished work. Completed receipts remain available for exact replay.
     public const MAX_ROWS = 10000;
     // Retain the exact snapshot, frozen layout and existing-page before/after plan.
     public const MAX_PAYLOAD_BYTES = 4194304;
@@ -83,6 +84,24 @@ class Nova_Bridge_Suite_Posting_Jobs {
         return null === $count || ! empty( $store->db->last_error ) ? $store->error() : (int) $count > 0;
     }
 
+    /** A short deferral for an active worker or an imminent version-sensitive write.
+     * Blocked history, distant retries and unplanned deliveries must not pin the release.
+     */
+    public function upgrade_busy( string $site_id ) {
+        if ( '' === $site_id ) { return false; }
+        $exists = $this->storage_exists();
+        if ( true !== $exists ) { return $exists; }
+        $now = time();
+        $result = $this->db->get_var( $this->db->prepare(
+            "SELECT 1 FROM {$this->job_rows} WHERE site_id=%s AND (
+                (state='running' AND lease_until >= %d) OR
+                (state IN ('ready','running') AND phase IN ('planned','applying','committed') AND next_attempt <= %d)
+            ) LIMIT 1",
+            $site_id, $now, $now + self::LEASE_SECONDS
+        ) );
+        return ! empty( $this->db->last_error ) ? $this->error() : null !== $result;
+    }
+
     /** Both stores apply the same conditional state transition in one SQL UPDATE. */
     private function update_job( array $changes, string $where, ...$args ) {
         $columns = Nova_Bridge_Suite_Option_Journal::columns( null !== $this->options );
@@ -114,6 +133,21 @@ class Nova_Bridge_Suite_Posting_Jobs {
         return new WP_Error( 'nova_posting_legacy_intake_disabled', 'Discover the contracted snapshot before accepting delivery work.', [ 'status' => 409 ] );
     }
 
+    private function job_by_identity( string $identity ) {
+        $row = $this->options ? $this->options->job_by_identity( $identity )
+            : $this->db->get_row( $this->db->prepare( "SELECT * FROM {$this->table} WHERE identity = %s", $identity ), ARRAY_A );
+        if ( ! empty( $this->db->last_error ) || ( $row && $identity !== ( $row['identity'] ?? null ) ) ) { return $this->error(); }
+        return $row ? $this->decode( $row ) : null;
+    }
+
+    /** Caller holds the admission lock. The native pending index starts with state. */
+    private function check_capacity() {
+        $count = $this->options ? $this->options->admission_count( self::MAX_ROWS )
+            : $this->db->get_var( "SELECT COUNT(*) FROM {$this->table} WHERE state<>'complete'" );
+        if ( ! is_numeric( $count ) || $count < 0 || ! empty( $this->db->last_error ) ) { return $this->error(); }
+        return (int) $count >= self::MAX_ROWS ? $this->error( 'queue_full' ) : true;
+    }
+
     public function enqueue_discovered( string $site_id, array $item, ?string $checkpoint = null ) {
         $valid = Nova_Bridge_Suite_Posting_Discovery::validate_item( $item );
         if ( is_wp_error( $valid ) ) { return $valid; }
@@ -129,11 +163,9 @@ class Nova_Bridge_Suite_Posting_Jobs {
         $lock = $this->lock( 'admission' );
         if ( is_wp_error( $lock ) ) { return $lock; }
         try {
-            $existing = $this->db->get_row( $this->db->prepare( "SELECT * FROM {$this->job_rows} WHERE identity = %s", $identity ), ARRAY_A );
-            if ( ! empty( $this->db->last_error ) ) { return $this->error(); }
-            if ( $existing ) {
-                $job = $this->decode( $existing );
-                if ( is_wp_error( $job ) ) { return $job; }
+            $job = $this->job_by_identity( $identity );
+            if ( is_wp_error( $job ) ) { return $job; }
+            if ( $job ) {
                 if ( self::PROTOCOL !== ( $job['protocol'] ?? '' ) || self::PROTOCOL !== ( $job['payload']['protocol'] ?? '' ) ) {
                     return new WP_Error( 'nova_posting_legacy_job_conflict', 'An older protocol journal owns this identity; reconcile it explicitly.', [ 'status' => 409 ] );
                 }
@@ -178,6 +210,8 @@ class Nova_Bridge_Suite_Posting_Jobs {
                 $previous_checkpoint = $job['payload']['pending_discovery_checkpoint'] ?? ( $job['payload']['discovery_checkpoint'] ?? null );
                 $new_checkpoint = self::newer_checkpoint( $checkpoint, $previous_checkpoint );
                 if ( $new_checkpoint && 'complete' === $job['state'] ) {
+                    $capacity = $this->check_capacity();
+                    if ( is_wp_error( $capacity ) ) { return $capacity; }
                     $job['payload']['discovery_checkpoint'] = $checkpoint;
                     unset( $job['payload']['pending_discovery_checkpoint'] );
                     $json = wp_json_encode( $job['payload'], JSON_UNESCAPED_SLASHES );
@@ -217,9 +251,8 @@ class Nova_Bridge_Suite_Posting_Jobs {
                 }
                 return $job;
             }
-            $count = $this->db->get_var( "SELECT COUNT(*) FROM {$this->job_rows}" );
-            if ( null === $count ) { return $this->error(); }
-            if ( (int) $count >= self::MAX_ROWS ) { return $this->error( 'queue_full' ); }
+            $capacity = $this->check_capacity();
+            if ( is_wp_error( $capacity ) ) { return $capacity; }
             $now = time();
             $operation_id = strtolower( wp_generate_uuid4() );
             $payload = wp_json_encode( [ 'protocol' => self::PROTOCOL, 'discovery' => $item, 'business_result_id' => $operation_id, 'discovery_checkpoint' => $checkpoint ], JSON_UNESCAPED_SLASHES );
@@ -238,8 +271,7 @@ class Nova_Bridge_Suite_Posting_Jobs {
                 ) );
             }
             if ( false === $inserted ) { return $this->error(); }
-            $row = $this->db->get_row( $this->db->prepare( "SELECT * FROM {$this->job_rows} WHERE identity = %s", $identity ), ARRAY_A );
-            return $row ? $this->decode( $row ) : $this->error();
+            return $this->job_by_identity( $identity ) ?? $this->error();
         } finally { $this->unlock( 'admission' ); }
     }
 

@@ -132,6 +132,53 @@ final class Nova_Bridge_Suite_Posting_Worker {
         return $work( ...$args );
     }
 
+    /** Rebuild a retained, unstarted plan under the publication and target locks.
+     * The plugin version is the only permitted difference in the signed inputs. */
+    private function refresh_planned_version( array $job, array $fetched ) {
+        $payload = $job['payload'];
+        $writer = $payload['native_writer'] ?? '';
+        if ( ! in_array( $writer, [ 'fixed_mapping', 'stored_layout_v3', 'local_rules' ], true ) || ! defined( 'NOVA_BRIDGE_SUITE_VERSION' ) ) { return $job; }
+        $old = $payload['plan'];
+        $mapped = 'fixed_mapping' === $writer;
+        $version = $mapped ? ( $old['context']['provider_tuple']['plugin'] ?? null ) : ( $old['provider']['bridge'] ?? null );
+        if ( ! is_string( $version ) || ! preg_match( '/^\d+\.\d+\.\d+$/D', $version ) || ! version_compare( $version, NOVA_BRIDGE_SUITE_VERSION, '<' ) ) { return $job; }
+
+        $context = $payload['context'] ?? [];
+        $configuration = $payload['configuration'] ?? null;
+        // The received receipt remains in pending_event after acknowledgment.
+        if ( array_intersect( [ 'result', 'attempt_resume_phase', 'prior_attempts', 'native_absence_proof', 'native_error_detail', 'failure_code' ], array_keys( $payload ) )
+            || array_diff( array_keys( $payload['events'] ?? [] ), [ 'received_complete' ] )
+            || ( $payload['pending_event']['kind'] ?? 'received_complete' ) !== 'received_complete' ) {
+            return $this->block( $job, 'native_plan_requires_reconciliation' );
+        }
+        if ( ! is_array( $configuration ) || ! is_array( $context )
+            || ( $payload['snapshot_raw'] ?? null ) !== $fetched['snapshot_raw']
+            || ( $context['snapshot_sha256'] ?? null ) !== hash( 'sha256', $fetched['snapshot_raw'] )
+            || ( $context['delivery_etag'] ?? null ) !== $fetched['delivery_etag']
+            || ( $context['attempt_id'] ?? null ) !== $fetched['attempt_id']
+            || ( $context['operation_id'] ?? null ) !== $job['operation_id']
+            || ( $context['target_post_id'] ?? null ) !== $job['target_id']
+            || ( $context['actor_user_id'] ?? null ) !== ( $payload['actor_user_id'] ?? null )
+            || ( $context['author_user_id'] ?? null ) !== ( $payload['author_user_id'] ?? null ) ) {
+            return $this->block( $job, 'native_plan_identity' );
+        }
+        $unstarted = call_user_func( [ $this->writer, 'can_replan' ], $old, $job['operation_id'] );
+        if ( true !== $unstarted ) { return $this->block( $job, is_wp_error( $unstarted ) ? $unstarted->get_error_code() : 'native_plan_requires_reconciliation' ); }
+        $snapshot = Nova_Bridge_Suite_Posting_Protocol::writer_snapshot( $fetched['content'], $configuration );
+        if ( is_wp_error( $snapshot ) ) { return $this->block( $job, $snapshot->get_error_code() ); }
+        $new = $this->prepare( $writer, [ $this->writer, 'plan' ], $snapshot, $configuration, $context );
+        if ( is_wp_error( $new ) && $this->is_wpml_continuation( $new ) ) { return $this->continue_wpml_scan( $job, $new ); }
+        if ( is_wp_error( $new ) ) { return $this->block( $job, $new->get_error_code() ); }
+        if ( ! is_string( $new['plan_digest'] ?? null ) ) { return $this->block( $job, 'plan_invalid' ); }
+        if ( $mapped ) { $old['context']['provider_tuple']['plugin'] = NOVA_BRIDGE_SUITE_VERSION; }
+        else { $old['provider']['bridge'] = NOVA_BRIDGE_SUITE_VERSION; }
+        $old['plan_digest'] = $new['plan_digest'];
+        if ( $old !== $new ) { return $this->block( $job, 'native_plan_changed' ); }
+        $authority = $this->current_authority( $job );
+        if ( true !== $authority ) { return $authority; }
+        return $this->save_payload( $job, [ 'plan' => $new ], 'planned' );
+    }
+
     private function is_wpml_continuation( WP_Error $error ): bool {
         return in_array( $error->get_error_code(), [ 'nova_wpml_permalink_warmup', 'nova_wpml_permalink_cache_unavailable' ], true );
     }
@@ -255,8 +302,32 @@ final class Nova_Bridge_Suite_Posting_Worker {
         return 'publication:' . $job['site_id'] . ':' . $snapshot['url_id'];
     }
 
-    private function actor_id( array $job ): int {
-        return (int) ( $job['payload']['context']['actor_user_id'] ?? $job['payload']['actor_user_id'] ?? $this->connection['actor_user_id'] ?? 0 );
+    private function actor_id( array $job ): ?int {
+        $payload = $job['payload'];
+        $actor = (int) ( $payload['context']['actor_user_id'] ?? $payload['actor_user_id'] ?? $this->connection['actor_user_id'] ?? 0 );
+        if ( empty( $this->connection['dedicated_actor'] ) ) { return null === Nova_Bridge_Suite_Posting_Actor::configured_id() ? $actor : null; }
+        if ( $actor !== Nova_Bridge_Suite_Posting_Actor::configured_id() || $actor !== $this->connection['actor_user_id']
+            || ! Nova_Bridge_Suite_Posting_Actor::dedicated_eligible( $actor ) ) { return null; }
+        // Plans retain their own execution context. Do not recover, finish or reassign work from another account.
+        if ( isset( $payload['plan'] ) && ! isset( $payload['context']['actor_user_id'] ) ) { return null; }
+        foreach ( [ $payload, $payload['context'] ?? [], $payload['plan']['context'] ?? [], $payload['plan']['source_plan']['context'] ?? [] ] as $context ) {
+            if ( ! is_array( $context ) || ( array_key_exists( 'actor_user_id', $context ) && $actor !== $context['actor_user_id'] ) ) { return null; }
+        }
+        return $actor;
+    }
+
+    /** Recheck a retained plan before it can modify an existing post or finish an earlier write. */
+    private static function permits_plan( array $payload ): bool {
+        $configured = $payload['configuration']['local']['routing']['publication'] ?? '';
+        if ( ! Nova_Bridge_Suite_Publication_Policy::requires_draft( (string) $configured ) ) { return true; }
+        if ( ! in_array( $payload['native_writer'] ?? '', [ 'local_rules', 'stored_layout_v3', 'owned_cpt_v3', 'fixed_mapping' ], true ) ) { return false; }
+        $plan = $payload['plan'];
+        if ( 'draft' !== ( $payload['context']['desired_status'] ?? null ) || 'draft' !== ( $plan['desired_status'] ?? 'draft' )
+            || 'draft' !== ( $plan['context']['desired_status'] ?? 'draft' ) ) { return false; }
+        foreach ( [ $payload['context']['target_post_id'] ?? 0, $plan['target_post_id'] ?? 0, $plan['context']['target_post_id'] ?? 0, $payload['result']['post_id'] ?? 0 ] as $id ) {
+            if ( $id && 'draft' !== get_post_status( $id ) ) { return false; }
+        }
+        return true;
     }
 
     private function author_id( array $job ): int {
@@ -294,7 +365,9 @@ final class Nova_Bridge_Suite_Posting_Worker {
                 $writer = $this->default_dispatch ? ( self::WRITERS[$previous['payload']['native_writer'] ?? ''] ?? null ) : $this->initial_writer;
                 if ( ! is_callable( [ $writer, 'recover' ] ) ) { return $this->block( $job, 'previous_writer_unavailable' ); }
                 $method = is_callable( [ $writer, 'supersede' ] ) ? 'supersede' : 'recover';
+                if ( ! self::permits_plan( $previous['payload'] ) ) { return $this->block( $job, 'local_draft_required' ); }
                 $previous_actor = $this->actor_id( $previous );
+                if ( null === $previous_actor ) { return $this->block( $job, 'dedicated_actor_mismatch' ); }
                 if ( ! Nova_Bridge_Suite_Posting_Actor::eligible( $previous_actor ) ) { return $this->block( $job, 'previous_publishing_user_unavailable' ); }
                 $current = get_current_user_id();
                 wp_set_current_user( $previous_actor );
@@ -330,6 +403,7 @@ final class Nova_Bridge_Suite_Posting_Worker {
         if ( 'complete' === $job['state'] && 'skipped' === $job['phase'] ) { return $job; }
         if ( 'superseded' === $job['phase'] || isset( $job['payload']['retired'] ) ) { return $job; }
         $this->writer = $this->initial_writer;
+        $retained_plan = $this->default_dispatch && 'planned' === $job['phase'] && isset( $job['payload']['plan'] );
         $retained_writer = $job['payload']['native_writer'] ?? '';
         if ( $this->default_dispatch && '' !== $retained_writer && 'fixed_mapping' !== $retained_writer ) {
             $writer = self::WRITERS[$retained_writer] ?? null;
@@ -349,6 +423,7 @@ final class Nova_Bridge_Suite_Posting_Worker {
         $target_lock = null; $publication_lock = null; $group_lock = null; $previous_user = function_exists( 'get_current_user_id' ) ? get_current_user_id() : 0;
         try {
             $actor = $this->actor_id( $job );
+            if ( null === $actor ) { return $this->block( $job, 'dedicated_actor_mismatch' ); }
             wp_set_current_user( $actor );
             if ( ( $this->recovery_only || ! empty( $this->connection['paused'] ) ) && ! in_array( $job['phase'], [ 'applying', 'committed', 'event_pending' ], true ) ) { return $this->paused( $job ); }
             $fetched = $this->fetch( $job );
@@ -376,6 +451,7 @@ final class Nova_Bridge_Suite_Posting_Worker {
                 $job = $this->check_attempt( $job, $fetched );
                 if ( is_wp_error( $job ) || 'running' !== $job['state'] ) { return $job; }
                 $actor = $this->actor_id( $job );
+                if ( null === $actor ) { return $this->block( $job, 'dedicated_actor_mismatch' ); }
                 wp_set_current_user( $actor );
             }
             $previous = $this->reconcile_predecessors( $job, $fetched['content'] );
@@ -469,6 +545,10 @@ final class Nova_Bridge_Suite_Posting_Worker {
                 }
                 if ( $this->default_dispatch ) { $this->writer = self::WRITERS[$writer_name]; }
                 $shared_translation = in_array( $writer_name, [ 'dictionary_translation', 'dictionary_term_translation', 'weglot_source' ], true );
+                $local_draft = Nova_Bridge_Suite_Publication_Policy::requires_draft( (string) ( $configuration['local']['routing']['publication'] ?? '' ) );
+                if ( $local_draft && ( $static_term || $shared_translation ) ) {
+                    return $this->block( $job, 'local_draft_required' );
+                }
                 if ( $shared_translation ) {
                     $selected = call_user_func( [ $this->writer, 'policy' ], $snapshot, $configuration );
                 } elseif ( ( $retained_local || $retained_layout ) && isset( $job['payload']['selected_policy'] ) ) {
@@ -487,6 +567,10 @@ final class Nova_Bridge_Suite_Posting_Worker {
                 $category_update = $static_term && ( $configuration['projection']['format'] ?? '' ) === 'nova.category-recipe/v1';
                 if ( ( ! $source_free && ( 'update' !== $operation || $target < 1 ) ) || $reference_type !== ( $reference['reference_type'] ?? null ) || ! is_int( $target ) || ( $static_term && ! $source_free && ! $category_update ) ) { return $this->native_failure( $job, $snapshot, 'routing_unavailable', [ 'no_native_commit' => true ] ); }
                 $publication = $routing['publication'] ?? 'preserve';
+                if ( $local_draft ) {
+                    if ( $target && 'draft' !== get_post_status( $target ) ) { return $this->block( $job, 'local_draft_required' ); }
+                    $publication = 'draft';
+                }
                 if ( ! $static_term && ! $shared_translation ) {
                     $publication = Nova_Bridge_Suite_Publication_Policy::publication( $snapshot, $publication, $target ? (string) get_post_status( $target ) : '' );
                 } elseif ( 'draft' === ( $snapshot['publication_status'] ?? null )
@@ -514,6 +598,8 @@ final class Nova_Bridge_Suite_Posting_Worker {
                 if ( is_wp_error( $job ) ) { return $job; }
             }
             if ( ! in_array( $job['phase'], [ 'planned', 'applying', 'committed' ], true ) ) { return $this->block( $job, 'journal_phase_invalid' ); }
+            if ( ! empty( $this->connection['dedicated_actor'] ) && ( $actor !== $this->actor_id( $job ) || $actor !== get_current_user_id() ) ) { return $this->block( $job, 'dedicated_actor_mismatch' ); }
+            if ( ! self::permits_plan( $job['payload'] ) ) { return $this->block( $job, 'local_draft_required' ); }
             $source_writer = ( $job['payload']['native_writer'] ?? '' ) === 'weglot_source';
             $static_term = in_array( $job['payload']['native_writer'] ?? '', [ 'static_recipe_v1', 'dictionary_term_translation' ], true )
                 || ( $source_writer && ! empty( $job['payload']['plan']['source']['term'] ) );
@@ -535,6 +621,10 @@ final class Nova_Bridge_Suite_Posting_Worker {
             $authority = $this->current_authority( $job );
             if ( true !== $authority ) { return $authority; }
             if ( 'planned' === $job['phase'] ) {
+                if ( $retained_plan ) {
+                    $job = $this->refresh_planned_version( $job, $fetched );
+                    if ( is_wp_error( $job ) || 'running' !== $job['state'] || 'planned' !== $job['phase'] ) { return $job; }
+                }
                 $job = $this->save_payload( $job, [], 'applying' );
                 if ( is_wp_error( $job ) ) { return $job; }
                 $authority = $this->current_authority( $job );
@@ -578,6 +668,9 @@ final class Nova_Bridge_Suite_Posting_Worker {
             if ( is_wp_error( $verified ) ) { $saved = $this->retain_native_error( $job, $verified ); return is_wp_error( $saved ) ? $saved : $this->retry( $saved, $verified->get_error_code() ); }
             if ( ! is_array( $verified ) || (int) ( $verified[$native_id_key] ?? 0 ) !== (int) $result[$native_id_key] || ! in_array( $verified['cms_post_status'] ?? null, [ 'draft', 'publish', 'future', 'private', 'pending' ], true ) ) { return $this->block( $job, 'verification_result_invalid' ); }
             if ( ! $actor_eligible && ( ! empty( $verified['derived_pending'] ) || 'complete' !== ( $verified['state'] ?? 'complete' ) ) ) { return $this->block( $job, 'publishing_user_unavailable' ); }
+            if ( 'draft' !== $verified['cms_post_status'] && Nova_Bridge_Suite_Publication_Policy::requires_draft( (string) ( $job['payload']['configuration']['local']['routing']['publication'] ?? '' ) ) ) {
+                return $this->block( $job, 'local_draft_required' );
+            }
             $draft_demo = 'draft' === $verified['cms_post_status'] && Nova_Bridge_Suite_Publication_Policy::test_url( $snapshot['url'] ?? null );
             if ( ( 'publish' === $verified['cms_post_status'] || $draft_demo ) && Nova_Bridge_Suite_Translation_Source::is_provider_original( $snapshot ) && method_exists( $this->jobs, 'wake_translation_dependents' ) ) {
                 $woken = $this->jobs->wake_translation_dependents( $draft_demo ? array_replace( $snapshot, [ 'draft_demo' => true ] ) : $snapshot );

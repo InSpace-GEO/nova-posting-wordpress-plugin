@@ -1,13 +1,13 @@
 <?php
 /**
  * Plugin Name: NOVA WordPress Plugin
- * Plugin URI: https://github.com/InSpace-GEO/nova-wordpress-plugin
+ * Plugin URI: https://github.com/InSpace-GEO/nova-posting-wordpress-plugin
  * Description: Map NOVA content to native WordPress layouts and receive publishing deliveries.
- * Version: 1.16.0
+ * Version: 1.17.0
  * Author: LUNA B.V.
  * Requires at least: 6.9
  * Requires PHP: 8.0
- * Update URI: https://github.com/InSpace-GEO/nova-wordpress-plugin
+ * Update URI: https://github.com/InSpace-GEO/nova-posting-wordpress-plugin
  * License: Proprietary
  * Text Domain: nova-bridge-suite
  */
@@ -38,7 +38,7 @@ function nova_wordpress_boot(): void {
     if ( ! defined( 'NOVA_BRIDGE_SUITE_PLUGIN_FILE' ) ) {
         define( 'NOVA_BRIDGE_SUITE_PLUGIN_FILE', __FILE__ );
         define( 'NOVA_BRIDGE_SUITE_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
-define( 'NOVA_BRIDGE_SUITE_VERSION', '1.16.0' );
+        define( 'NOVA_BRIDGE_SUITE_VERSION', '1.17.0' );
         define( 'NOVA_BRIDGE_SUITE_OPTION', 'nova_wordpress_plugin_modules' );
         define( 'NOVA_BRIDGE_SUITE_VERSION_OPTION', 'nova_wordpress_plugin_version' );
     }
@@ -60,10 +60,9 @@ register_activation_hook( __FILE__, static function () {
     nova_wordpress_boot();
     nova_wordpress_activate_modules();
 } );
-register_deactivation_hook( __FILE__, static function () {
-    if ( function_exists( 'nova_wordpress_deactivate_modules' ) ) {
-        nova_wordpress_deactivate_modules();
-    }
+register_deactivation_hook( __FILE__, static function ( $network_wide = false ) {
+    require_once __DIR__ . '/includes/lifecycle.php';
+    nova_wordpress_deactivate_modules( (bool) $network_wide );
 } );
 
 add_filter( 'map_meta_cap', static function ( $caps, $cap, $user_id, $args ) {

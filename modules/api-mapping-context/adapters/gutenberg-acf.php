@@ -1,6 +1,7 @@
 <?php
 /** Editorial values stored in registered ACF blocks' native flat data. */
 defined( 'ABSPATH' ) || exit;
+require_once __DIR__ . '/class-meta-decoder.php';
 
 final class Nova_Mapping_Gutenberg_ACF {
     public static function fields( array $block, string $path, bool $protected ): array {
@@ -24,7 +25,12 @@ final class Nova_Mapping_Gutenberg_ACF {
             $keys = self::schema_keys( $field );
             foreach ( $stored as $key => $rows ) {
                 $plain = ltrim( $key, '_' );
-                if ( count( $rows ) === 1 && isset( $keys[ $stored[ '_' . $plain ][0] ?? '' ] ) && ( $plain === $name || str_starts_with( $plain, $name . '_' ) ) ) { $data[$key] = maybe_unserialize( $rows[0] ); }
+                if ( count( $rows ) === 1 && isset( $keys[ $stored[ '_' . $plain ][0] ?? '' ] ) && ( $plain === $name || str_starts_with( $plain, $name . '_' ) ) ) {
+                    if ( ! Nova_Mapping_Meta_Decoder::decode( $rows[0], $value ) ) {
+                        throw new UnexpectedValueException( 'ACF metadata must contain plain values.' );
+                    }
+                    $data[$key] = $value;
+                }
             }
         }
         return $data;

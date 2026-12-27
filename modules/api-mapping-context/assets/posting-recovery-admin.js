@@ -28,6 +28,19 @@
                         finally { busy = false; host.setAttribute( 'aria-busy', 'false' ); }
                     } ) ); }
                 }
+                var failure = result.last_continuation_failure;
+                var explanations = {
+                    https_required: 'The site needs an HTTPS REST URL to start the next batch immediately.',
+                    token_storage: 'WordPress could not save the one-time token for the next batch. Check database availability.',
+                    transport_error: 'WordPress could not send the loopback request. Check Site Health and the TLS certificate.',
+                    http_error: 'The loopback request returned an error or redirect. Check access to the WordPress REST API.',
+                    callback_timeout: 'The loopback request did not reach the next batch in time. Check loopback requests in Site Health.'
+                };
+                if ( failure && Object.prototype.hasOwnProperty.call( explanations, failure.code ) ) {
+                    var when = new Date( Number( failure.at ) * 1000 );
+                    var label = Number.isFinite( when.getTime() ) && failure.at > 0 ? ' on ' + when.toLocaleString() : '';
+                    host.appendChild( node( 'p', 'Last batch continuation issue' + label + '. ' + explanations[failure.code] + ' WP-Cron can resume pending work.' ) );
+                }
                 var jobs = result.jobs || [];
                 if ( ! jobs.length ) { host.appendChild( node( 'p', 'No delivery jobs yet.' ) ); return; }
                 var table = node( 'table' ); table.className = 'widefat striped'; var head = node( 'tr' );

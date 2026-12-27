@@ -200,4 +200,73 @@ foreach ( [ [ 'publish', 'draft' ], [ 'publish', 'publish' ], [ 'trash', 'publis
     check( $second['state'] === 'complete' && $second['payload']['result']['cms_post_status'] === 'publish' && $second['target_id'] === $first['target_id'], 'The worker preserves a published demo for explicit ' . $requested . ' updates.' );
 }
 
+/** Simulate a process stop immediately after saving a plan, before any native work. */
+class Upgrade_Layout_Store extends Layout_Delivery_Store {
+    public $stop = 'applying';
+    public $refresh_locks = [];
+    public function save( $job, $changes ) {
+        if ( 'planned' === $job['phase'] && 'planned' === ( $changes['phase'] ?? '' ) ) { $this->refresh_locks = array_keys( $this->locks ); }
+        if ( $this->stop === ( $changes['phase'] ?? null ) ) { return new WP_Error( 'fixture_interrupted' ); }
+        return parent::save( $job, $changes );
+    }
+}
+function layout_upgrade_fixture( $existing = false ) {
+    list( $f, , $client ) = delivery_setup( 3, '/services/article/' );
+    existing_page( 20, 'services' );
+    if ( $existing ) { existing_page( 15179, 'article', 'draft', 20 ); }
+    $store = new Upgrade_Layout_Store();
+    $worker = new Nova_Bridge_Suite_Posting_Worker( $f['connection'], $store, $client );
+    check( is_wp_error( $worker->process( $f['job'] ) ) && 'planned' === end( $store->history )['phase'], 'Stop at the planned journal checkpoint.' );
+    $job = json_decode( json_encode( end( $store->history ) ), true );
+    $current = $job['payload']['plan'];
+    $plan = $current; unset( $plan['plan_digest'] ); $plan['provider']['bridge'] = '1.15.4';
+    $plan['plan_digest'] = hash( 'sha256', Nova_Bridge_Suite_Writing_Adapter::canonical_json( $plan ) );
+    $job['payload']['plan'] = $plan;
+    $store->stop = ''; $store->history = [];
+    $GLOBALS['delivery_configuration'] = new WP_Error( 'fixture_binding_changed' );
+    return [ $worker, $job, $store, $client, $current ];
+}
+foreach ( [ false, true ] as $existing ) {
+    list( $worker, $job, $store, $client, $current ) = layout_upgrade_fixture( $existing );
+    $done = ok( $worker->process( $job ) );
+    check( 'complete' === $done['state'] && $current === $done['payload']['plan'] && ( $existing ? 0 : 1 ) === $inserts && 1 === $saves, 'A verified plugin-only change resumes the original create or update exactly once.' );
+    check( [ 'planned', 'applying' ] === array_slice( array_column( $store->history, 'phase' ), 0, 2 ) && $current === $store->history[0]['payload']['plan'], 'The revalidated plan is journaled before applying.' );
+    check( 3 <= count( $store->refresh_locks ) && ! $store->locks && [ 'received_complete', 'publication_succeeded' ] === array_column( $client->events, 'kind' ), 'Refresh holds the delivery, publication and native target locks and preserves receipt identity.' );
+}
+list( $worker, $job, $store ) = layout_upgrade_fixture(); $store->stop = 'planned';
+check( is_wp_error( $worker->process( $job ) ) && ! $inserts && ! $saves && ! $store->history, 'A failed replacement checkpoint cannot reach native apply.' );
+foreach ( [ 'digest', 'builder', 'wordpress', 'layout', 'author', 'actor', 'operation', 'target', 'native', 'record', 'reservation', 'result', 'prior_attempts', 'applying', 'committed', 'downgrade' ] as $case ) {
+    list( $worker, $job, $store, $client ) = layout_upgrade_fixture( 'native' === $case );
+    $plan = $job['payload']['plan'];
+    switch ( $case ) {
+        case 'digest': $plan['plan_digest'] = str_repeat( '0', 64 ); break;
+        case 'builder': $plan['provider']['elementor'] = '3.20.1'; break;
+        case 'wordpress': $plan['provider']['wordpress'] = '6.5'; break;
+        case 'layout': $plan['layout_digest'] = str_repeat( 'a', 64 ); break;
+        case 'author': $job['payload']['context']['author_user_id'] = 2; break;
+        case 'actor': $job['payload']['context']['actor_user_id'] = 2; break;
+        case 'operation': $plan['operation_id'] = op( 991 ); break;
+        case 'target': $job['target_id'] = 91; break;
+        case 'native': $posts[15179]->post_title = 'Edited since planning'; break;
+        case 'record': $options['nova_layout_operation_' . hash( 'sha256', $job['operation_id'] )] = [ 'state' => 'prepared', 'plan_digest' => $plan['plan_digest'] ]; break;
+        case 'reservation':
+            existing_page( 73, 'reserved', 'draft' );
+            $posts[73]->post_content_filtered = $plan['format'] . ':' . $job['operation_id'] . ':' . $plan['plan_digest'];
+            break;
+        case 'result': $job['payload']['result'] = [ 'post_id' => 73 ]; break;
+        case 'prior_attempts': $job['payload']['prior_attempts'] = [ [ 'phase' => 'applying' ] ]; break;
+        case 'applying': case 'committed': $job['phase'] = $case; break;
+        case 'downgrade': $plan['provider']['bridge'] = '4.0.0'; break;
+    }
+    if ( 'digest' !== $case ) {
+        unset( $plan['plan_digest'] ); $plan['plan_digest'] = hash( 'sha256', Nova_Bridge_Suite_Writing_Adapter::canonical_json( $plan ) );
+    }
+    $job['payload']['plan'] = $plan;
+    $stopped = ok( $worker->process( $job ) );
+    if ( in_array( $case, [ 'applying', 'downgrade' ], true ) ) {
+        check( 'nova_layout_writer_provider_changed' === $stopped['payload']['failure_code'] && 'publication_failed' === end( $client->events )['kind'], 'Ordinary provider drift checks still handle ' . $case . '.' );
+    } else { check( 'blocked' === $stopped['state'], 'Stop before applying on ' . $case . '.' ); }
+    check( $plan === $stopped['payload']['plan'] && ! $store->refresh_locks && ! $inserts && ! $saves, 'The original plan stays intact on ' . $case . '.' );
+}
+
 echo "Stored-layout delivery checks: $checks passed.\n";
