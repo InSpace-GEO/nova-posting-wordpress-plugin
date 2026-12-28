@@ -15,6 +15,9 @@ Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge
 * New media imports use available image labels for descriptive filenames and titles, including mapped alt text on older deliveries. Attachment slugs stay separate from page titles.
 * Compatible deliveries can supply extra primary_image details automatically. Explicit mappings and existing media are preserved. A blocked alt-text update no longer interrupts publishing.
 
+= 1.15.5 =
+* Publish Elementor layouts that keep a page setting styled by CSS, such as Hide Title, from background deliveries.
+
 = 1.15.4 =
 * Save and sync Enfold layouts on Enfold 5.0 and older, which do not report their theme version to the plugin.
 
