@@ -105,6 +105,9 @@ check( $updated['revision'] === 2 && Nova_Bridge_Suite_Content_Rules::get( $save
 check( $frozen === result( Nova_Bridge_Suite_Content_Rules::configuration_for_snapshot( [ 'configuration' => null, 'site_id' => $site ], $site ) ), 'Saved edits do not silently rebind opted-in delivery or its frozen revision/digest.' );
 blocked( Nova_Bridge_Suite_Content_Rules::configuration_for_snapshot( [ 'configuration' => [ 'id' => 'existing-mapping' ], 'site_id' => $site ], $site ), 'no_match' );
 blocked( Nova_Bridge_Suite_Content_Rules::configuration_for_snapshot( [ 'configuration' => null, 'site_id' => $other_site ], $site ), 'no_match' );
+check( false === $frozen['rule_binding']['publish_first'], 'Existing binding calls preserve the draft default.' );
+result( Nova_Bridge_Suite_Content_Rules::bind( $site, $saved['id'], 1, true ) );
+check( true === Nova_Bridge_Suite_Content_Rules::binding( $site )['publish_first'] && ! $frozen['rule_binding']['publish_first'], 'Consent is saved separately from already frozen work.' );
 blocked( Nova_Bridge_Suite_Content_Rules::bind( $site, $saved['id'], 99 ), 'not_found' );
 result( Nova_Bridge_Suite_Content_Rules::unbind( $site ) );
 check( Nova_Bridge_Suite_Content_Rules::binding( $site ) === [], 'Site opt-in can explicitly be removed.' );

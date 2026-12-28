@@ -127,11 +127,11 @@ final class Nova_Bridge_Suite_Rule_Writer {
             self::routing( $content, $configuration['profile'] );
             $association = self::association( $content );
             if ( $association && ! in_array( $association['state'] ?? '', [ 'committed', 'retired' ], true ) ) { self::fail( 'association_pending', 'An earlier native operation for this URL must be reconciled first.' ); }
-            return [ 'mode' => 'local_rules', 'reference' => [ 'reference_type' => 'post', 'reference_id' => (int) ( $association['post_id'] ?? 0 ) ], 'routing' => [ 'operation' => $association ? 'update' : 'create', 'publication' => Nova_Bridge_Suite_Publication_Policy::publication( $content, $association ? 'preserve' : 'draft', $association ? (string) get_post_status( $association['post_id'] ) : '' ) ] ];
+            return [ 'mode' => 'local_rules', 'reference' => [ 'reference_type' => 'post', 'reference_id' => (int) ( $association['post_id'] ?? 0 ) ], 'routing' => [ 'operation' => $association ? 'update' : 'create', 'publication' => Nova_Bridge_Suite_Publication_Policy::publication( $content, $association ? 'preserve' : 'draft', $association ? (string) get_post_status( $association['post_id'] ) : '', Nova_Bridge_Suite_Publication_Policy::first_rule_draft( $configuration ) ) ] ];
         } );
     }
 
-    private static function prepare( array $profile, array $input, string $operation, array $context = [], ?array $content = null ): array {
+    private static function prepare( array $profile, array $input, string $operation, array $context = [], ?array $content = null, bool $draft_first = false ): array {
         if ( ! self::uuid( $operation ) ) { self::fail( 'operation', 'Use the same valid operation UUID when retrying a draft.' ); }
         $checked = Nova_Bridge_Suite_Content_Rules::validate( $profile );
         if ( is_wp_error( $checked ) || $profile['revision'] < 1 ) { self::fail( 'profile', 'Save and approve a valid immutable rendering profile revision first.' ); }
@@ -162,8 +162,11 @@ final class Nova_Bridge_Suite_Rule_Writer {
             if ( $target && ( $before['slug'] !== $route['slug'] || $before['parent'] !== $route['parent'] || $before['post_type'] !== $profile['post_type'] ) ) {
                 self::fail( 'association', 'The requested URL no longer matches the associated page. Review the destination before retrying.' );
             }
+            if ( $draft_first && ! $target && 'publish' === ( $content['publication_status'] ?? null ) && ! Nova_Bridge_Suite_Publication_Policy::test_url( $content['url'] ?? null ) ) {
+                $plan['publish_requested'] = true;
+            }
             $plan['status_before'] = $target ? get_post_status( $target ) : 'draft';
-            $plan['desired_status'] = Nova_Bridge_Suite_Publication_Policy::publication( $content, 'draft', $target ? (string) $plan['status_before'] : '' );
+            $plan['desired_status'] = Nova_Bridge_Suite_Publication_Policy::publication( $content, 'draft', $target ? (string) $plan['status_before'] : '', $draft_first );
             if ( ! in_array( $plan['desired_status'], [ 'draft', 'publish' ], true ) || ( isset( $context['desired_status'] ) && $context['desired_status'] !== $plan['desired_status'] ) ) {
                 self::fail( 'publication', 'The requested status cannot be applied to this page.' );
             }
@@ -178,7 +181,7 @@ final class Nova_Bridge_Suite_Rule_Writer {
         return self::guard( static function () use ( $content, $configuration, $context ) {
             if ( ( $configuration['mode'] ?? '' ) !== 'local_rules' || ! array_key_exists( 'configuration', $content ) || null !== $content['configuration'] || ( $content['site_id'] ?? null ) !== ( $configuration['site_id'] ?? null ) || Nova_Bridge_Suite_Content_Rules::digest( $configuration['profile'] ) !== ( $configuration['profile_digest'] ?? '' ) ) { self::fail( 'configuration', 'The frozen local rule configuration does not match this unmapped delivery.' ); }
             if ( ! is_string( $content['content']['content'] ?? null ) ) { self::fail( 'missing_body', 'This local rule profile needs main article HTML in content.content. Other source fields are not combined automatically.' ); }
-            return self::prepare( $configuration['profile'], [ 'html' => $content['content']['content'], 'title' => $content['content']['title'] ?? $configuration['profile']['label'] ], $context['operation_id'], $context, $content );
+            return self::prepare( $configuration['profile'], [ 'html' => $content['content']['content'], 'title' => $content['content']['title'] ?? $configuration['profile']['label'] ], $context['operation_id'], $context, $content, Nova_Bridge_Suite_Publication_Policy::first_rule_draft( $configuration ) );
         } );
     }
 
@@ -256,7 +259,7 @@ final class Nova_Bridge_Suite_Rule_Writer {
             || $desired !== Nova_Bridge_Suite_Publication_Policy::publication( [ 'publication_status' => $desired ], 'draft', $plan['target_post_id'] ? $status : '' ) ) {
             self::fail( 'publication', 'The target status or publication policy changed. Review the delivery before writing.' );
         }
-        if ( 'publish' === $desired ) {
+        if ( 'publish' === $desired || ! empty( $plan['publish_requested'] ) ) {
             $type = get_post_type_object( $plan['post_type'] );
             if ( empty( $type->cap->publish_posts ) || ! current_user_can( $type->cap->publish_posts ) || ( $id && ! current_user_can( 'edit_post', $id ) ) ) {
                 self::fail( 'permission', 'The publishing user cannot publish this post type.' );

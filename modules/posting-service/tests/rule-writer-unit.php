@@ -60,6 +60,7 @@ function get_post_meta( $id, $key, $single = true ) { return $GLOBALS['meta'][ $
 function update_post_meta( $id, $key, $value ) { $GLOBALS['meta'][ $id ][ $key ] = $value; return true; }
 function get_edit_post_link( $id, $context = '' ) { return 'https://example.test/wp-admin/post.php?post=' . $id . '&action=edit'; }
 function get_permalink( $id ) { return str_replace( [ '%pagename%', '%postname%' ], get_post( $id )->post_name, get_sample_permalink( $id )[0] ); }
+function get_post_type( $id ) { return get_post( $id )->post_type; }
 function get_sample_permalink( $id ) { return [ 'https://example.test' . ( get_post( $id )->post_type === 'post' ? get_option( 'permalink_structure' ) : '/%pagename%/' ), get_post( $id )->post_name ]; }
 function get_page_by_path( $path, $output = OBJECT, $type = 'page' ) { foreach ( $GLOBALS['posts'] as $post ) { if ( $post->post_name === $path && $post->post_type === $type ) { return $post; } } return null; }
 function add_filter( $name, $callback, $priority = 10, $args = 1 ) { $GLOBALS['filters'][ $name ][] = $callback; }
@@ -105,7 +106,7 @@ function op( $number ) { return '11111111-1111-4111-8111-' . sprintf( '%012d', $
 function profile() { $profile = Nova_Bridge_Suite_Content_Rules::preset(); $profile['revision'] = 1; return $profile; }
 function input() { return [ 'title' => "A creator's café \\path 😀", 'html' => '<h2>One</h2><p>First <strong>body</strong>.</p><h3>Two</h3><p>Second body.</p>' ]; }
 function snapshot( $version = '501' ) { return [ 'site_id' => 'fb67968c-8fc7-4189-88b7-6851c2f9241b', 'url_id' => '42', 'content_item_id' => '101', 'content_item_version_id' => $version, 'version_number' => (int) $version - 500, 'source_sha256' => str_repeat( 'a', 64 ), 'configuration' => null, 'url' => 'https://example.test/article/', 'language' => 'en-GB', 'content' => [ 'title' => 'Article', 'content' => '<h2>Heading</h2><p>Body.</p>', 'top_content' => '<p>Other source</p>' ] ]; }
-function config( $profile ) { return [ 'mode' => 'local_rules', 'site_id' => snapshot()['site_id'], 'profile' => $profile, 'profile_digest' => Nova_Bridge_Suite_Content_Rules::digest( $profile ) ]; }
+function config( $profile ) { return [ 'mode' => 'local_rules', 'rule_binding' => [ 'publish_first' => true ], 'site_id' => snapshot()['site_id'], 'profile' => $profile, 'profile_digest' => Nova_Bridge_Suite_Content_Rules::digest( $profile ) ]; }
 
 reset_native(); $p = profile(); $i = input(); $created = result( Nova_Bridge_Suite_Rule_Writer::create_draft( $p, $i, op( 1 ) ) );
 check( ! method_exists( \Elementor\Plugin::instance()->elements_manager, 'get_element' ), 'Native rule creation succeeds with Elementor 3.30.3 registries and no get_element shortcut.' );
@@ -266,6 +267,14 @@ check( $test_job['state'] === 'complete' && $test_job['payload']['result']['cms_
 // Status-bearing local rules follow NOVA, with a separate verified publication step.
 reset_native(); [ $fixture, $store, $client ] = worker_fixture( $p );
 $live = $fixture['snapshot']; $live['publication_status'] = 'publish';
+// A binding saved by 1.15.5 has no first-publication choice.
+$client->fixture = $fixture = nova_contract_fixture( [ 'content' => $live ] );
+$worker = new Nova_Bridge_Suite_Posting_Worker( $fixture['connection'], $store, $client );
+$legacy = result( $worker->process( $fixture['job'] ) );
+check( 'complete' === $legacy['state'] && 'draft' === $legacy['payload']['result']['cms_post_status'] && ! $publications
+    && 'draft' === end( $client->events )['publication']['cms_status'], 'A pre-upgrade binding still creates and reports one draft on a first publish request.' );
+reset_native(); [ $fixture, $store, $client ] = worker_fixture( $p );
+$options['nova_bridge_content_rules_v1']['bindings'][ $live['site_id'] ]['publish_first'] = true;
 $client->fixture = $fixture = nova_contract_fixture( [ 'content' => $live ] );
 $worker = new Nova_Bridge_Suite_Posting_Worker( $fixture['connection'], $store, $client );
 $published = result( $worker->process( $fixture['job'] ) );
@@ -288,6 +297,8 @@ foreach ( [ 'crash_save', 'lose_publication' ] as $loss ) {
     check( 'publish' === $saved['cms_post_status'] && 1 === $inserts && 1 === $native_saves && 1 === $publications, 'Recovery reuses one page, one verified document and one publication.' );
 }
 reset_native(); $denied_cap = 'publish_pages';
+$legacy = config( $p ); unset( $legacy['rule_binding']['publish_first'] );
+check( is_wp_error( Nova_Bridge_Suite_Rule_Writer::plan( $publish, $legacy, [ 'operation_id' => op( 413 ) ] ) ) && ! $inserts, 'The first draft safeguard cannot mask a denied publish request.' );
 check( is_wp_error( Nova_Bridge_Suite_Rule_Writer::plan( $publish, config( $p ), [ 'operation_id' => op( 411 ) ] ) ) && ! $inserts, 'Permission for posts does not imply permission to publish pages.' );
 $denied_cap = ''; $plan = result( Nova_Bridge_Suite_Rule_Writer::plan( $publish, config( $p ), [ 'operation_id' => op( 411 ) ] ) );
 $denied_cap = 'publish_pages';
@@ -324,6 +335,7 @@ reset_native();
 $automatic = result( Nova_Bridge_Suite_Rule_Writer::plan( snapshot(), config( $p ), [ 'operation_id' => op( 404 ) ] ) );
 check( is_wp_error( Nova_Bridge_Suite_Rule_Writer::apply( $automatic, op( 404 ) ) ) && ! $inserts, 'The same administrator cannot reserve a delivery on behalf of the dedicated account.' );
 reset_native(); [ $fixture, $store, $client ] = worker_fixture( $p );
+$options['nova_bridge_content_rules_v1']['bindings'][ $live['site_id'] ]['publish_first'] = true;
 $client->fixture = $fixture = nova_contract_fixture( [ 'content' => $live ] );
 $connection = array_replace( $fixture['connection'], [ 'actor_user_id' => 2, 'author_user_id' => 2, 'dedicated_actor' => true ] );
 $worker = new Nova_Bridge_Suite_Posting_Worker( $connection, $store, $client );

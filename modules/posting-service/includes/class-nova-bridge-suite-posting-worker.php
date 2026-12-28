@@ -336,7 +336,9 @@ final class Nova_Bridge_Suite_Posting_Worker {
         $content = $payload['content'] ?? [];
         $native = in_array( $payload['native_writer'] ?? '', [ 'local_rules', 'stored_layout_v3', 'owned_cpt_v3', 'fixed_mapping' ], true );
         $requested = $content['publication_status'] ?? null;
-        $draft = Nova_Bridge_Suite_Publication_Policy::requires_draft( $content )
+        $first_rule = 'local_rules' === ( $payload['native_writer'] ?? null ) && 'create' === ( $payload['context']['operation'] ?? null )
+            && 'publish' === $requested && Nova_Bridge_Suite_Publication_Policy::first_rule_draft( $payload['configuration'] ?? [] );
+        $draft = $first_rule || Nova_Bridge_Suite_Publication_Policy::requires_draft( $content )
             || ( $native && Nova_Bridge_Suite_Publication_Policy::test_url( $content['url'] ?? null ) );
         if ( ! $draft && ( ! $native || 'publish' !== $requested ) ) { return null; }
         $context = $payload['context'] ?? [];
@@ -613,7 +615,7 @@ final class Nova_Bridge_Suite_Posting_Worker {
                 $publication = $routing['publication'] ?? 'preserve';
                 if ( ! $static_term && ! $shared_translation ) {
                     $existing = $target ? (string) get_post_status( $target ) : '';
-                    $publication = Nova_Bridge_Suite_Publication_Policy::publication( $snapshot, $publication, $existing );
+                    $publication = Nova_Bridge_Suite_Publication_Policy::publication( $snapshot, $publication, $existing, $local_rules && ! $target && Nova_Bridge_Suite_Publication_Policy::first_rule_draft( $configuration ) );
                 }
                 if ( ! in_array( $publication, [ 'preserve', 'publish', 'draft' ], true ) || ( $static_term && 'publish' !== $publication ) ) { return $this->native_failure( $job, $snapshot, 'publication_policy_unavailable', [ 'no_native_commit' => true ] ); }
                 $desired = 'preserve' === $publication ? ( 'create' === $operation ? 'draft' : get_post_status( $target ) ) : $publication;

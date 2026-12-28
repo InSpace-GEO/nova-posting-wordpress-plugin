@@ -27,7 +27,7 @@ NOVA sends `publication_status` with the delivery. The same rules apply to the d
 
 Changes to an already published page are immediately public, even for a draft delivery. No separate copy is created. A draft planned before an editor publishes the page cannot use this exception. Draft requests fail for scheduled, pending or private posts, categories and shared translations without an independent draft state. Reserved application demo URLs for native posts continue to create drafts. HALO protection for existing drafts can refuse publication.
 
-Before upgrading, finish or reconcile work already in progress. Review optional Elementor content rules for unmapped deliveries. A first delivery with an explicit publish request can now go live after verification. Without a status those rules continue to create drafts and preserve the status on later updates. Check old plans held for a status mismatch before resending. Test draft creation, draft updates, publication and updates to live pages in each environment.
+Before upgrading, finish or reconcile work already in progress. Review optional Elementor content rules for unmapped deliveries. New and upgraded profiles create drafts on first delivery by default. To allow immediate publication, select “Allow NOVA to publish a new unmapped article on its first delivery” in the local content rules and save the delivery preference. This requires an explicit publish request and permission to publish that post type. Without a status those rules continue to create drafts and preserve the status on later updates. Check old plans held for a status mismatch before resending. Test draft creation, draft updates, publication and updates to live pages in each environment.
 
 ## Accounts without publishing rights
 

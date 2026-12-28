@@ -25,11 +25,17 @@ final class Nova_Bridge_Suite_Publication_Policy {
             && 'publish' === ( $plan['native_before']['status'] ?? '' ) && 'publish' === get_post_status( $id );
     }
 
+    /** Unmapped Elementor rules historically created drafts. Consent belongs to the saved binding. */
+    public static function first_rule_draft( array $configuration ): bool {
+        return 'local_rules' === ( $configuration['mode'] ?? null ) && true !== ( $configuration['rule_binding']['publish_first'] ?? false );
+    }
+
     /** A mapping is a fallback for older deliveries. Choosing a user never changes publication intent. */
-    public static function publication( array $content, string $configured, string $existing_status = '' ): string {
+    public static function publication( array $content, string $configured, string $existing_status = '', bool $draft_first = false ): string {
         $explicit = array_key_exists( 'publication_status', $content );
         $requested = $explicit ? $content['publication_status'] : $configured;
         if ( $explicit && ! in_array( $requested, [ 'draft', 'publish' ], true ) ) { return 'unsupported'; }
+        if ( $draft_first && '' === $existing_status ) { return 'draft'; }
         $demo = self::test_url( $content['url'] ?? null );
         // Legacy mappings choose the status. Explicit demo retries keep the existing visibility.
         if ( ! $explicit && ! $demo && 'draft' === $configured ) { return $configured; }
