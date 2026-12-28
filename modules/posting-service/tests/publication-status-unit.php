@@ -2,6 +2,8 @@
 /** Frozen publication intent travels with the exact snapshot and controls native post status. */
 require __DIR__ . '/stored-layout-generic-writer-unit.php';
 require __DIR__ . '/contract-fixture.php';
+use Nova_Bridge_Suite_Publication_Policy as Policy;
+use Nova_Bridge_Suite_Stored_Layout_Writer as Writer;
 $before_checks = $checks;
 $wire = nova_contract_fixture();
 foreach ( [ 'draft', 'publish' ] as $status ) {
@@ -27,31 +29,62 @@ foreach ( [ 'draft', 'publish' ] as $requested ) {
     reset_native();
     [ $content, $configuration ] = fixture( 'core', 'page', '501', $requested === 'draft' ? 'publish' : 'draft' );
     $content['publication_status'] = $requested;
-    $policy = ok( Nova_Bridge_Suite_Stored_Layout_Writer::policy( $content, $configuration ) );
+    $policy = ok( Writer::policy( $content, $configuration ) );
     check( $policy['routing']['publication'] === $requested, 'Frozen status overrides the mapping default for a new page.' );
-    $plan = ok( Nova_Bridge_Suite_Stored_Layout_Writer::plan( $content, $configuration, [ 'operation_id' => op( 801 ) ] ) );
+    $plan = ok( Writer::plan( $content, $configuration, [ 'operation_id' => op( 801 ) ] ) );
     check( $plan['desired_status'] === $requested, 'The native plan uses the frozen status.' );
-    $result = ok( Nova_Bridge_Suite_Stored_Layout_Writer::apply( $plan, op( 801 ) ) );
+    $result = ok( Writer::apply( $plan, op( 801 ) ) );
     check( $result['cms_post_status'] === $requested, 'The saved page reaches the frozen status.' );
-    [ $update, $configuration ] = fixture( 'core', 'page', '502', 'draft' );
-    $update['publication_status'] = $requested === 'draft' ? 'publish' : 'draft';
-    $plan = ok( Nova_Bridge_Suite_Stored_Layout_Writer::plan( $update, $configuration, [ 'operation_id' => op( 802 ) ] ) );
-    check( $plan['desired_status'] === 'publish', 'An update can publish a draft and keeps a published page live.' );
-    $updated = ok( Nova_Bridge_Suite_Stored_Layout_Writer::apply( $plan, op( 802 ) ) );
-    check( $updated['post_id'] === $result['post_id'] && $updated['cms_post_status'] === 'publish', 'Status handling reuses the existing page.' );
+    $id = $result['post_id'];
+    [ $update, $configuration ] = fixture( 'core', 'page', '502', 'publish' );
+    $update['publication_status'] = 'draft';
+    if ( 'publish' === $requested ) {
+        $before = clone get_post( $id );
+        $before_meta = get_post_meta( $id );
+        $before_writes = [ $inserts, $saves, $publishes ];
+        $policy = Writer::policy( $update, $configuration );
+        $plan = Writer::plan( $update, $configuration, [ 'operation_id' => op( 802 ) ] );
+        foreach ( [ $policy, $plan ] as $blocked ) {
+            check( is_wp_error( $blocked ) && 'nova_layout_writer_publication' === $blocked->get_error_code(), 'A draft for a live page is refused during routing and direct planning.' );
+        }
+        check( $before == get_post( $id ) && $before_meta === get_post_meta( $id ) && $before_writes === [ $inserts, $saves, $publishes ], 'Refusal leaves the live body, status and metadata untouched and creates no copy.' );
+    } else {
+        $plan = ok( Writer::plan( $update, $configuration, [ 'operation_id' => op( 802 ) ] ) );
+        $updated = ok( Writer::apply( $plan, op( 802 ) ) );
+        check( $id === $updated['post_id'] && 'draft' === get_post_status( $id ) && '<p>Mapped 502</p>' === get_post( $id )->post_content, 'A draft delivery updates an existing draft in place.' );
+    }
+    [ $update, $configuration ] = fixture( 'core', 'page', '503', 'draft' );
+    $update['publication_status'] = 'publish';
+    $plan = ok( Writer::plan( $update, $configuration, [ 'operation_id' => op( 804 ) ] ) );
+    $updated = ok( Writer::apply( $plan, op( 804 ) ) );
+    check( $id === $updated['post_id'] && 'publish' === get_post_status( $id ) && '<p>Mapped 503</p>' === get_post( $id )->post_content, 'A subsequent publish delivery can update the same ' . $requested . ' page.' );
 }
+// A human may publish the target after the draft plan is prepared.
+reset_native();
+$result = ok( Writer::apply( planned( 'core', 'page', '501', 805, 'draft' ), op( 805 ) ) );
+[ $update, $configuration ] = fixture( 'core', 'page', '502', 'publish' );
+$update['publication_status'] = 'draft';
+$plan = ok( Writer::plan( $update, $configuration, [ 'operation_id' => op( 806 ) ] ) );
+$id = $result['post_id'];
+wp_update_post( [ 'ID' => $id, 'post_status' => 'publish' ] );
+$before = clone get_post( $id );
+$before_meta = get_post_meta( $id );
+check( is_wp_error( Writer::apply( $plan, op( 806 ) ) ), 'A stale draft update cannot run on a newly published page.' );
+check( $before == get_post( $id ) && $before_meta === get_post_meta( $id ), 'The publication between planning and applying remains untouched.' );
+
 reset_native();
 [ $content, $configuration ] = fixture( 'core', 'page', '501', 'draft' );
 $content['publication_status'] = 'publish'; $denied = [ 'publish_page' ];
-check( is_wp_error( Nova_Bridge_Suite_Stored_Layout_Writer::plan( $content, $configuration, [ 'operation_id' => op( 803 ) ] ) ), 'Missing publish permission must not silently downgrade the request.' );
+check( is_wp_error( Writer::plan( $content, $configuration, [ 'operation_id' => op( 803 ) ] ) ), 'Missing publish permission must not silently downgrade the request.' );
 check( $inserts === 0, 'A rejected publication request creates no page.' );
 reset_native();
-check( Nova_Bridge_Suite_Publication_Policy::publication( [ 'url' => '/lorem-ipsum-demo-service/', 'publication_status' => 'publish' ], 'publish' ) === 'draft', 'Existing application demo URLs remain drafts.' );
-check( Nova_Bridge_Suite_Publication_Policy::publication( [], 'preserve', 'publish' ) === 'preserve', 'An absent status preserves the existing mapping behavior.' );
-foreach ( [ 'draft', 'publish', 'private', 'pending', 'future' ] as $existing ) {
-    check( Nova_Bridge_Suite_Publication_Policy::publication( [ 'publication_status' => 'draft' ], 'publish', $existing ) === $existing, 'Frozen draft intent preserves the current ' . $existing . ' state.' );
-    foreach ( [ 'draft', 'publish' ] as $requested ) {
-        check( Nova_Bridge_Suite_Publication_Policy::publication( [ 'url' => '/lorem-ipsum-demo-service/', 'publication_status' => $requested ], 'publish', $existing ) === $existing, 'Status-bearing demo updates preserve the existing ' . $existing . ' state.' );
+check( 'preserve' === Policy::publication( [], 'preserve', 'publish' ), 'An absent status preserves the existing mapping behavior.' );
+foreach ( [ '', 'draft', 'publish', 'private', 'pending', 'future' ] as $existing ) {
+    $expected = in_array( $existing, [ '', 'draft' ], true ) ? 'draft' : 'unsupported';
+    check( $expected === Policy::publication( [ 'publication_status' => 'draft' ], 'publish', $existing ), 'A draft request may only create or update a draft.' );
+    foreach ( [ [], [ 'publication_status' => 'draft' ], [ 'publication_status' => 'publish' ] ] as $request ) {
+        $request['url'] = '/lorem-ipsum-demo-service/';
+        check( $expected === Policy::publication( $request, 'publish', $existing ), 'A demo delivery may only create or update a draft.' );
     }
 }
 echo 'PASS ' . ( $checks - $before_checks ) . " publication-status assertions\n";

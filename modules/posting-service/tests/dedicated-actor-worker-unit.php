@@ -1,6 +1,7 @@
 <?php
 /** Exercise pinned identities through actual worker transitions with simulated storage and HTTP. */
 require __DIR__ . '/backend-resend-worker-unit.php';
+require __DIR__ . '/worker-publication-fixture.php';
 function is_multisite() { return false; }
 $checks = 0;
 [ $job, $store, $server, $worker ] = delivery_fixture();
@@ -59,4 +60,5 @@ $previous['payload']['discovery']['id'] = $server->previous_id = '99999999-9999-
 $store->previous = [ $previous ];
 $blocked = handover_worker( $fixture, $store, $server )->process( $fixture['job'] );
 delivery_check( 'dedicated_actor_mismatch' === $blocked['last_error'] && ! $store->retired && ! Contract_Test_Writer::$recover && ! Contract_Test_Writer::$apply, 'A previous operation retains its identity and cannot be reconciled as administrator.' );
+check_worker_publication( $fixture['connection'] );
 echo "PASS $checks dedicated actor worker checks.\n";

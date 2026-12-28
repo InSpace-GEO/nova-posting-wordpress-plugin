@@ -485,7 +485,7 @@ JS;
         echo '</select><br><span class="description">' . ( $users ? $help : 'Give a user on this site an Author role, then select that account here.' ) . '</span></p>';
         self::render_execution_account( $saved, $settings, $users );
         if ( defined( 'NOVA_POSTING_DRAFT_ONLY' ) && false !== NOVA_POSTING_DRAFT_ONLY ) {
-            echo '<p>Draft-only delivery is configured. Live items and destinations without separate drafts are held for review.</p>';
+            echo '<p>Draft-only delivery is configured. NOVA requests to publish or change live content will fail. Only destinations with separate drafts are supported.</p>';
         }
         if ( '' !== $settings['site_id'] ) { self::render_switch_dialog(); }
         self::render_sync_dialog( $settings );

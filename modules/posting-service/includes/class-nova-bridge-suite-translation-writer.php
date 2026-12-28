@@ -172,8 +172,9 @@ final class Nova_Bridge_Suite_Translation_Writer {
     public static function policy( array $content, array $configuration ) {
         $target = self::target( $content, $configuration );
         if ( is_wp_error( $target ) ) { return $target; }
-        if ( 'draft' === ( $configuration['local']['routing']['publication'] ?? '' )
-            && ! ( Nova_Bridge_Suite_Publication_Policy::test_url( $content['url'] ?? null ) && Nova_Bridge_Suite_Publication_Policy::allows_shared_test( $target ) ) ) {
+        $fallback_draft = ! isset( $content['publication_status'] ) && 'draft' === ( $configuration['local']['routing']['publication'] ?? '' );
+        if ( Nova_Bridge_Suite_Publication_Policy::requires_draft( $content ) || ( $fallback_draft
+            && ! ( Nova_Bridge_Suite_Publication_Policy::test_url( $content['url'] ?? null ) && Nova_Bridge_Suite_Publication_Policy::allows_shared_test( $target ) ) ) ) {
             return self::error( 'status', 'A translated view of a published source cannot be saved as a separate draft.' );
         }
         return [ 'mode' => 'dictionary_translation', 'reference' => [ 'reference_type' => 'post', 'reference_id' => $target['post_id'] ],

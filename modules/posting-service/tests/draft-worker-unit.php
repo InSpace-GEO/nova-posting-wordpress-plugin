@@ -1,6 +1,8 @@
 <?php
 /** An opt-in deployment restriction also applies to previously journaled plans. */
 require __DIR__ . '/delivery-unit.php';
+require __DIR__ . '/worker-publication-fixture.php';
+check_worker_publication( nova_contract_fixture()['connection'] );
 [ $job, $store, $server, $worker ] = delivery_fixture();
 Contract_Test_Writer::$crash = true;
 $old = $worker->process( $job );
@@ -9,6 +11,7 @@ Contract_Test_Writer::reset();
 define( 'NOVA_POSTING_DRAFT_ONLY', true );
 $blocked = $worker->process( delivery_resume( $old ) );
 delivery_check( 'local_draft_required' === $blocked['last_error'] && ! Contract_Test_Writer::$recover && ! Contract_Test_Writer::$apply, 'A retained publish plan cannot resume under a stricter policy.' );
+check_rejected_publication( nova_contract_fixture()['connection'], 'publish', 'draft' );
 [ $job, $store, $server, $worker ] = delivery_fixture();
 $blocked = $worker->process( $job );
 delivery_check( 'local_draft_required' === $blocked['last_error'] && ! Contract_Test_Writer::$apply, 'Live target held before apply.' );

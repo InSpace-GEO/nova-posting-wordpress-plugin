@@ -557,7 +557,7 @@
 			var operation = control( routing, 'Intended operation', select( operations, draft.routing.operation ), draft.reference_type === 'term' ? 'Use a category recipe to create categories.' : 'New-page mappings store structure and styling at save time. Deliveries do not need the example page.' ); operation.addEventListener( 'change', function () { draft.routing.operation = operation.value; if ( operation.value === 'create' && ( ! draft.routing.publication || draft.routing.publication === 'preserve' ) ) { draft.routing.publication = 'draft'; } changed(); render(); } );
 			if ( draft.reference_type !== 'term' ) {
 				var policies = [ { value: 'publish', label: 'Publish after delivery is verified' }, { value: 'draft', label: 'Save as draft' } ]; if ( draft.routing.operation !== 'create' ) { policies.unshift( { value: 'preserve', label: 'Keep the existing status' } ); }
-				var publication = control( routing, 'Publication policy', select( policies, draft.routing.publication || ( draft.routing.operation === 'update' ? 'preserve' : 'draft' ) ) );
+				var publication = control( routing, 'Default when NOVA sends no publication status', select( policies, draft.routing.publication || ( draft.routing.operation === 'update' ? 'preserve' : 'draft' ) ) );
 				publication.addEventListener( 'change', function () { draft.routing.publication = publication.value; changed(); } );
 			}
 			var locale = control( routing, 'Locale', textInput( draft.routing.locale ), 'Optional workflow locale. Saving does not create or translate a page.' ); locale.maxLength = 35; locale.addEventListener( 'input', function () { draft.routing.locale = locale.value; changed(); } );

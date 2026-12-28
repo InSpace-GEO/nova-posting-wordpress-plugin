@@ -157,7 +157,18 @@ final class Nova_Bridge_Suite_Rule_Writer {
         if ( $content && ( ! empty( $content['content']['top_content'] ) || ! empty( $content['content']['bottom_content'] ) ) ) { $warnings[] = 'This profile renders main article HTML only; top_content and bottom_content require an explicitly selected arrangement.'; }
         $plan = [ 'format' => self::FORMAT, 'operation_id' => $operation, 'profile' => $profile, 'profile_digest' => Nova_Bridge_Suite_Content_Rules::digest( $profile ), 'renderer_version' => $rendered['renderer_version'], 'provider' => $provider, 'input_digest' => self::digest( $input ), 'elements' => $rendered['elements'], 'title' => $title, 'post_type' => $profile['post_type'], 'slug' => $route ? $route['slug'] : sanitize_title( $title ) . '-' . substr( str_replace( '-', '', $operation ), 0, 10 ), 'parent' => $route['parent'] ?? 0, 'route' => $route, 'association_before' => $association, 'target_post_id' => $target, 'native_before' => $before, 'context' => $context, 'source_selection' => $content ? 'content.content' : 'local_input', 'warnings' => $warnings ];
         if ( $content ) { $plan['delivery_identity'] = array_intersect_key( $content, array_flip( [ 'site_id', 'url_id', 'content_item_id', 'content_item_version_id', 'version_number', 'source_sha256', 'language' ] ) ); }
-        if ( $content && Nova_Bridge_Suite_Publication_Policy::test_url( $content['url'] ?? null ) ) { $plan['test_delivery_draft'] = true; }
+        // A manual preview and an older delivery without a status keep their original save semantics.
+        if ( $content && ( array_key_exists( 'publication_status', $content ) || Nova_Bridge_Suite_Publication_Policy::draft_only() || Nova_Bridge_Suite_Publication_Policy::test_url( $content['url'] ?? null ) ) ) {
+            if ( $target && ( $before['slug'] !== $route['slug'] || $before['parent'] !== $route['parent'] || $before['post_type'] !== $profile['post_type'] ) ) {
+                self::fail( 'association', 'The requested URL no longer matches the associated page. Review the destination before retrying.' );
+            }
+            $plan['status_before'] = $target ? get_post_status( $target ) : 'draft';
+            $plan['desired_status'] = Nova_Bridge_Suite_Publication_Policy::publication( $content, 'draft', $target ? (string) $plan['status_before'] : '' );
+            if ( ! in_array( $plan['desired_status'], [ 'draft', 'publish' ], true ) || ( isset( $context['desired_status'] ) && $context['desired_status'] !== $plan['desired_status'] ) ) {
+                self::fail( 'publication', 'The requested status cannot be applied to this page.' );
+            }
+            self::check_status( $plan, $target );
+        }
         if ( strlen( self::json( $plan ) ) > self::MAX_PLAN_BYTES ) { self::fail( 'plan_size', 'This rendered document is too large for the recoverable native journal.' ); }
         $plan['plan_digest'] = self::digest( $plan );
         return $plan;
@@ -236,9 +247,43 @@ final class Nova_Bridge_Suite_Rule_Writer {
         }
         return $result;
     }
-    private static function finalize( array $plan, array $record, array $state ): array {
-        if ( ! empty( $plan['test_delivery_draft'] ) && get_post_status( (int) $record['post_id'] ) !== 'draft' ) { self::fail( 'test_publication', 'The test item must remain a draft.' ); }
+    // The document digest intentionally ignores human publication changes, so check status separately.
+    private static function check_status( array $plan, int $id ): void {
+        $desired = $plan['desired_status'] ?? ( ! empty( $plan['test_delivery_draft'] ) ? 'draft' : null );
+        if ( null === $desired ) { return; }
+        $status = $id ? get_post_status( $id ) : 'draft';
+        if ( $status !== ( $plan['status_before'] ?? 'draft' ) || ! in_array( $status, [ 'draft', 'publish' ], true )
+            || $desired !== Nova_Bridge_Suite_Publication_Policy::publication( [ 'publication_status' => $desired ], 'draft', $plan['target_post_id'] ? $status : '' ) ) {
+            self::fail( 'publication', 'The target status or publication policy changed. Review the delivery before writing.' );
+        }
+        if ( 'publish' === $desired ) {
+            $type = get_post_type_object( $plan['post_type'] );
+            if ( empty( $type->cap->publish_posts ) || ! current_user_can( $type->cap->publish_posts ) || ( $id && ! current_user_can( 'edit_post', $id ) ) ) {
+                self::fail( 'permission', 'The publishing user cannot publish this post type.' );
+            }
+        }
+    }
+
+    private static function finalize( array $plan, array $record, array $state, bool $confirmed_save = false ): array {
         if ( ! self::semantics_match( $plan['elements'], $state['elements'] ) || $state['title'] !== $plan['title'] || $state['owner'] !== self::owner( $plan ) ) { self::fail( 'native_mismatch', 'Elementor did not preserve the complete ordered content and configured settings. The retained draft requires review.' ); }
+        $id = (int) $record['post_id'];
+        // The Elementor bridge updates status before saving the document. Publish separately after read-back.
+        if ( 'publish' === ( $plan['desired_status'] ?? null ) && 'draft' === ( $plan['status_before'] ?? null ) && 'saving' === $record['state'] ) {
+            // Matching Elementor elements cannot prove that the rendered content or template is unchanged.
+            if ( ! $confirmed_save ) { self::fail( 'save_unknown', 'Review the interrupted Elementor save before publishing the draft.' ); }
+            self::check_status( $plan, $id );
+            if ( $state['post_type'] !== $plan['post_type'] || $state['slug'] !== $plan['slug'] || $state['parent'] !== $plan['parent']
+                || ( ! $plan['target_post_id'] && isset( $plan['context']['author_user_id'] ) && $state['author'] !== $plan['context']['author_user_id'] ) ) {
+                self::fail( 'human_changed', 'The saved draft no longer matches the planned destination or author.' );
+            }
+            if ( wp_unique_post_slug( $state['slug'], $id, 'publish', $state['post_type'], $state['parent'] ) !== $state['slug'] ) { self::fail( 'permalink', 'The delivery slug is no longer available.' ); }
+            $record['state'] = 'publishing'; $record['native_digest'] = self::digest( $state );
+            self::checkpoint( self::operation_key( $plan['operation_id'] ), $record );
+            if ( is_wp_error( wp_update_post( [ 'ID' => $id, 'post_status' => 'publish' ], true ) ) ) { self::fail( 'publication', 'The verified page could not be published.' ); }
+            $state = self::native_state( $id );
+        }
+        if ( 'publishing' === $record['state'] && $record['native_digest'] !== self::digest( $state ) ) { self::fail( 'human_changed', 'The verified page changed during publication.' ); }
+        self::verify_status( $plan, $id );
         $record['state'] = 'committed'; $record['native_digest'] = self::digest( $state );
         self::checkpoint( self::operation_key( $plan['operation_id'] ), $record );
         if ( isset( $plan['delivery_identity'] ) ) {
@@ -260,12 +305,13 @@ final class Nova_Bridge_Suite_Rule_Writer {
                 $key = self::operation_key( $operation ); $record = self::option( $key );
                 if ( null !== $record && ( ! is_array( $record ) || ( $record['plan_digest'] ?? '' ) !== $plan['plan_digest'] ) ) { self::fail( 'operation_reused', 'This operation UUID already belongs to a different profile or input. Retry its original request.' ); }
                 if ( $record && $record['state'] === 'committed' ) { self::verify_record( $plan, $record ); return self::finalize( $plan, $record, self::native_state( (int) $record['post_id'] ) ); }
-                if ( $record && $record['state'] === 'saving' ) {
+                if ( $record && in_array( $record['state'], [ 'saving', 'publishing' ], true ) ) {
                     $state = self::native_state( (int) $record['post_id'] );
-        if ( ! $plan['target_post_id'] && isset( $plan['context']['author_user_id'] ) && $state['author'] !== (int) $plan['context']['author_user_id'] ) { self::fail( 'author', 'The created page does not have its selected author.' ); }
+                    if ( ! $plan['target_post_id'] && isset( $plan['context']['author_user_id'] ) && $state['author'] !== (int) $plan['context']['author_user_id'] ) { self::fail( 'author', 'The created page does not have its selected author.' ); }
                     if ( self::semantics_match( $plan['elements'], $state['elements'] ) ) { return self::finalize( $plan, $record, $state ); }
                     self::fail( 'save_unknown', 'A native save may have partially completed. Review the retained draft; it will not be overwritten or duplicated automatically.' );
                 }
+                self::check_status( $plan, $plan['target_post_id'] );
                 $author = Nova_Bridge_Suite_Posting_Actor::author_id( $plan['context'] );
                 if ( is_wp_error( $author ) ) { self::fail( 'author', $author->get_error_message() ); }
                 if ( ! $record ) {
@@ -316,18 +362,23 @@ final class Nova_Bridge_Suite_Rule_Writer {
                 $service = new \NOVA_Mapping_Elementor\Elementor_Service();
                 // The bridge passes title through wp_update_post, whose input is slashed.
                 $payload = [ 'title' => wp_slash( $plan['title'] ), 'elementor_data' => wp_json_encode( $plan['elements'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) ];
-                if ( ! empty( $plan['test_delivery_draft'] ) ) { $payload['status'] = 'draft'; }
+                self::check_status( $plan, $id );
                 $saved = $service->update_page( $id, $payload );
                 if ( is_wp_error( $saved ) ) { self::fail( 'save_unknown', 'Elementor did not confirm its native save. The reserved draft remains available for reconciliation; no replacement draft will be created.' ); }
-                return self::finalize( $plan, $record, self::native_state( $id ) );
+                return self::finalize( $plan, $record, self::native_state( $id ), true );
             } );
         } );
+    }
+
+    private static function verify_status( array $plan, int $id ): void {
+        $desired = $plan['desired_status'] ?? ( ! empty( $plan['test_delivery_draft'] ) ? 'draft' : null );
+        if ( null !== $desired && get_post_status( $id ) !== $desired ) { self::fail( 'publication', 'The page did not reach the requested publication status.' ); }
     }
 
     private static function verify_record( array $plan, array $record ): array {
         $state = self::native_state( (int) $record['post_id'] );
         if ( ! $plan['target_post_id'] && isset( $plan['context']['author_user_id'] ) && $state['author'] !== (int) $plan['context']['author_user_id'] ) { self::fail( 'author', 'The created page does not have its selected author.' ); }
-        if ( ! empty( $plan['test_delivery_draft'] ) && get_post_status( (int) $record['post_id'] ) !== 'draft' ) { self::fail( 'test_publication', 'The test item must remain a draft.' ); }
+        self::verify_status( $plan, (int) $record['post_id'] );
         if ( self::digest( $state ) !== ( $record['native_digest'] ?? '' ) || $state['owner'] !== self::owner( $plan ) ) { self::fail( 'human_changed', 'The generated page changed after its verified save. Reconcile it before automatic publication confirmation or replacement.' ); }
         return self::result( $record );
     }
@@ -345,7 +396,7 @@ final class Nova_Bridge_Suite_Rule_Writer {
             if ( self::provider( $plan['profile'], $plan['elements'] ) !== $plan['provider'] ) { self::fail( 'provider_changed', 'The native provider changed before recovery. Review the retained document.' ); }
             if ( $record['state'] === 'committed' ) { self::verify_record( $plan, $record ); return self::finalize( $plan, $record, self::native_state( (int) $record['post_id'] ) ); }
             $id = (int) ( $record['post_id'] ?: self::reserved_post( $plan ) );
-            if ( $id && $record['state'] === 'saving' ) {
+            if ( $id && in_array( $record['state'], [ 'saving', 'publishing' ], true ) ) {
                 $state = self::native_state( $id );
                 if ( self::semantics_match( $plan['elements'], $state['elements'] ) ) { $record['post_id'] = $id; return self::finalize( $plan, $record, $state ); }
                 self::fail( 'save_unknown', 'The retained native save needs review; no automatic second write is authorized.' );

@@ -52,8 +52,9 @@ final class Nova_WordPress_Weglot_Source_Writer {
         if ( '' !== $pinned && strtolower( str_replace( '_', '-', $pinned ) ) !== strtolower( str_replace( '_', '-', $content['language'] ) ) ) {
             return self::error( 'locale', 'The delivery differs from the approved mapping language.' );
         }
-        if ( 'draft' === ( $configuration['local']['routing']['publication'] ?? '' ) && ! Nova_Bridge_Suite_Publication_Policy::test_url( $content['url'] ) ) {
-            return self::error( 'publication', 'The mapping requires drafts. Review its publication setting before creating a shared public original.' );
+        $fallback_draft = ! isset( $content['publication_status'] ) && 'draft' === ( $configuration['local']['routing']['publication'] ?? '' );
+        if ( Nova_Bridge_Suite_Publication_Policy::requires_draft( $content ) || ( $fallback_draft && ! Nova_Bridge_Suite_Publication_Policy::test_url( $content['url'] ) ) ) {
+            return self::error( 'publication', 'A shared public original cannot be created for a draft delivery.' );
         }
         $family = $content['url_family'] ?? null;
         $input = $family['primary_url'] ?? $content['url'];

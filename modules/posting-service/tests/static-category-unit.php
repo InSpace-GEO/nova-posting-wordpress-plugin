@@ -102,14 +102,24 @@ $db = new Static_Query_DB(); $journal = new Nova_Bridge_Suite_Posting_Jobs( $db 
 $result = $worker->process( $f['job'] ); $GLOBALS['fixture_missing_bottom'] = false;
 delivery_check( $result['state'] === 'complete' && $insertions === 1 && ! isset( $result['payload']['plan']['payload']['content_below_products'] ), 'A compiled payload with an omitted missing field creates exactly one category.' );
 delivery_check( json_decode( $server->posts[1], true )['kind'] === 'publication_succeeded' && get_term( $result['target_id'] )->description === '<p>Separate top.</p>', 'Available fields are verified and publication succeeds despite the omitted field.' );
-foreach ( [ 'informative', 'service', 'category' ] as $kind ) {
-    [ $f, $store, $server, $worker ] = static_fixture( false, false, 'lorem-ipsum-demo-' . $kind, 'draft' );
-    $store->fail_phase = 'applying';
-    delivery_check( is_wp_error( $worker->process( $f['job'] ) ) && $store->saved['phase'] === 'planned' && $insertions === 0, 'A category test URL retains its plan before writing.' );
-    $store->fail_phase = '';
-    $result = $worker->process( delivery_resume( $store->saved ) );
-    delivery_check( $result['state'] === 'complete' && $insertions === 1 && $result['payload']['context']['desired_status'] === 'publish', 'A resumed native category test delivery publishes normally: ' . $kind );
-    delivery_check( json_decode( $server->posts[1], true )['kind'] === 'publication_succeeded', 'A category test URL receives a successful publication receipt.' );
+foreach ( [ 'static-test', 'lorem-ipsum-demo-informative', 'lorem-ipsum-demo-service', 'lorem-ipsum-demo-category' ] as $slug ) {
+    [ $f, $store, $server, $worker ] = static_fixture( false, false, $slug, 'draft' );
+    $result = $worker->process( $f['job'] );
+    $events = array_map( static function ( $bytes ) { return json_decode( $bytes, true ); }, $server->posts );
+    delivery_check( 'complete' === $result['state'] && [ 'received_complete', 'publication_failed' ] === array_column( $events, 'kind' )
+        && 'publication_policy_unavailable' === $events[1]['reason'], 'A category cannot accept a draft delivery: ' . $slug );
+    delivery_check( ! $insertions && ! $terms && ! $term_meta && ! in_array( 'applying', array_column( $store->history, 'phase' ), true )
+        && true === $result['payload']['native_absence_proof']['no_native_commit'], 'A refused category draft never crosses the write boundary.' );
+
+    foreach ( [ 'publish', null ] as $publication ) {
+        [ $f, $store, $server, $worker ] = static_fixture( false, false, $slug, $publication );
+        $store->fail_phase = 'applying';
+        delivery_check( is_wp_error( $worker->process( $f['job'] ) ) && $store->saved['phase'] === 'planned' && $insertions === 0, 'A category retains its plan before writing.' );
+        $store->fail_phase = '';
+        $result = $worker->process( delivery_resume( $store->saved ) );
+        delivery_check( $result['state'] === 'complete' && $insertions === 1 && $result['payload']['context']['desired_status'] === 'publish', 'A resumed explicit publish or legacy category delivery publishes normally: ' . $slug );
+        delivery_check( json_decode( $server->posts[1], true )['kind'] === 'publication_succeeded', 'A category receives a successful publication receipt.' );
+    }
 }
 
 echo 'PASS ' . $checks . " static category compatibility checks.\n";

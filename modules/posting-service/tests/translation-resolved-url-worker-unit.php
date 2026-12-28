@@ -68,10 +68,20 @@ foreach ( [ [ 'magnesium-rich-foods', 'magnesium-lebensmittel' ], [ 'omega-3-foo
     $configuration['mode'] = 'stored_layout_v3';
     $configuration['local'] = [ 'routing' => [ 'post_type' => 'post', 'publication' => 'publish' ],
         'stored_layout' => [ 'bindings' => [ [ 'kind' => 'post', 'column' => 'title', 'mode' => 'adapt' ], [ 'kind' => 'recipe', 'mode' => 'adapt' ] ] ] ];
+    if ( 'omega-3-food-sources' === $source_slug ) {
+        $configuration['local']['routing']['publication'] = 'draft';
+        $snapshot['publication_status'] = 'publish';
+    }
     $configuration['profile_digest'] = hash( 'sha256', json_encode( $configuration['local'] ) );
     $fixture = nova_contract_fixture( [ 'content' => $snapshot, 'configuration' => $configuration ] );
     $source_key = 'nova_layout_page_' . hash( 'sha256', $snapshot['site_id'] . ':100:en-us' );
     $source_row = [ 'site_id' => $snapshot['site_id'], 'url_id' => '100', 'post_id' => 77, 'language' => 'en-US', 'state' => 'committed' ];
+    $associations = [ $source_key => $source_row ];
+    $draft = nova_contract_fixture( [ 'content' => [ 'publication_status' => 'draft' ] + $snapshot, 'configuration' => $configuration ] );
+    $server = new Contract_Test_Server( $draft );
+    $refused = ( new Nova_Bridge_Suite_Posting_Worker( $draft['connection'], new Contract_Test_Store(), new Nova_Bridge_Suite_Posting_Client( $draft['connection'] ) ) )->process( $draft['job'] );
+    delivery_check( 'publication_policy_unavailable' === ( $refused['payload']['failure_code'] ?? '' )
+        && ! isset( $refused['payload']['plan'] ) && ! $metadata, 'A draft cannot change a shared live translation.' );
     $associations = [];
     $store = new class extends Contract_Test_Store {
         public $wakes = 0;

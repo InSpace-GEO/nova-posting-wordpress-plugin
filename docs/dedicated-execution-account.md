@@ -18,11 +18,18 @@ Configuration takes precedence over the dashboard. A different configured ID pau
 
 ## Publication policy
 
-A dedicated execution account respects the local draft ceiling on native post mappings. A delivery requesting publication cannot promote a draft in that configuration. For a site-wide review workflow, define `NOVA_POSTING_DRAFT_ONLY` as the boolean `true` before the plugin loads. Use a dedicated member and start with this setting on a test site. Keep it enabled in production when every change requires editorial approval.
+NOVA sends `publication_status` with the delivery. The same rules apply to the default administrator, a member selected in WordPress and a member set in site configuration. The mapping supplies a default only for an older delivery that omits its status.
 
-With the site-wide restriction enabled, the worker can create a native draft and update an existing draft. It holds deliveries targeting live or scheduled items, taxonomy terms and shared translation destinations without an independent draft state. This prevents a live edit, including when a previously prepared plan is resumed. No live post is taken offline. A successful delivery can mean that a draft was saved. Review the actual post status and any held deliveries. The setting does not restrict edits made separately in the WordPress editor.
+| NOVA requests | New item | Existing draft | Published page |
+|---|---|---|---|
+| `draft` | Create a draft | Update the draft | Report a failure and leave the live page unchanged |
+| `publish` | Publish if authorized | Publish if authorized | Update the live page if authorized |
 
-Pause delivery and reconcile unfinished work before changing policy. To allow live changes, deliberately set the constant to boolean `false`, verify the approved mappings and test the effective member's permissions. A dedicated account continues to respect a draft mapping. Existing connections without either control keep their original publication behavior.
+No separate draft revision is created for a live page. Draft requests also fail for scheduled, pending or private posts, categories and shared translations without an independent draft state. Reserved application demo URLs for native posts continue to create drafts. HALO protection for existing drafts can refuse publication.
+
+To prohibit live changes across a site, define `NOVA_POSTING_DRAFT_ONLY` as boolean `true` before the plugin loads. Explicit publish requests then fail before writing. Older requests without a status can create or update drafts only. This restriction applies to NOVA deliveries. It does not change the member's WordPress role.
+
+Before upgrading, finish or reconcile work already in progress. Review optional Elementor content rules for unmapped deliveries. A first delivery with an explicit publish request can now go live after verification. Without a status those rules continue to create drafts and preserve the status on later updates. Check old plans held for a status mismatch before resending. Test draft creation, draft updates, publication and refusal of a draft on a live target in each environment.
 
 ## Limits and recovery
 

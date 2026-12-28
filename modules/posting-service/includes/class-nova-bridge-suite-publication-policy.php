@@ -14,28 +14,31 @@ final class Nova_Bridge_Suite_Publication_Policy {
         return defined( 'NOVA_POSTING_DRAFT_ONLY' ) && false !== NOVA_POSTING_DRAFT_ONLY;
     }
 
-    public static function requires_draft( string $configured ): bool {
-        return self::draft_only() || ( 'draft' === $configured && class_exists( 'Nova_Bridge_Suite_Posting_Actor' )
-            && null !== Nova_Bridge_Suite_Posting_Actor::dedicated_id() );
+    public static function requires_draft( array $content ): bool {
+        return self::draft_only() || 'draft' === ( $content['publication_status'] ?? null );
     }
 
+    /** A delivery may have waited on another service while an editor published this page. */
+    public static function still_draft( int $id ): bool {
+        if ( function_exists( 'wp_cache_delete' ) ) { wp_cache_delete( $id, 'posts' ); }
+        return 'draft' === get_post_status( $id );
+    }
+
+    /** A mapping is a fallback for older deliveries. Choosing a user never changes publication intent. */
     public static function publication( array $content, string $configured, string $existing_status = '' ): string {
-        $test = self::test_url( $content['url'] ?? null );
         $explicit = array_key_exists( 'publication_status', $content );
         $requested = $explicit ? $content['publication_status'] : $configured;
         if ( $explicit && ! in_array( $requested, [ 'draft', 'publish' ], true ) ) { return 'unsupported'; }
-        // Do not turn a live item into a draft or edit it under a local draft ceiling.
-        if ( self::requires_draft( $configured ) ) {
+        if ( $explicit && 'publish' === $requested && self::draft_only() ) { return 'unsupported'; }
+        // A live post has no separate draft body. Neither editing it in place nor taking it offline is a draft.
+        if ( 'draft' === $requested || self::draft_only() || self::test_url( $content['url'] ?? null ) ) {
             return '' === $existing_status || 'draft' === $existing_status ? 'draft' : 'unsupported';
         }
         if ( 'draft' === $existing_status && 'publish' === $requested && class_exists( 'Nova_WordPress_Halo_Manifest' )
             && Nova_WordPress_Halo_Manifest::protects_drafts() ) {
-            return 'draft';
+            return $explicit ? 'unsupported' : 'draft';
         }
-        if ( ! $explicit ) { return $test ? 'draft' : $configured; }
-        // Draft intent preserves existing pages, including status-bearing demo retries.
-        if ( '' !== $existing_status && ( $test || 'draft' === $requested ) ) { return $existing_status; }
-        return $test ? 'draft' : $requested;
+        return $requested;
     }
 
     public static function allows_shared_test( $provider ): bool {

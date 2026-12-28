@@ -174,8 +174,14 @@ function deliver_category( array $snapshot, array $connection, bool $lose_succes
             $result['state'] = 'running'; $result = ensure( $worker->process( $result ) );
             ensure( wp_count_terms( [ 'taxonomy' => 'product_cat', 'hide_empty' => false ] ) === $before, 'Receipt retry created another category.' );
         }
-        ensure( $result['state'] === 'complete' && empty( $result['last_error'] ), wp_json_encode( $result ) );
-        ensure( end( $server->events )['kind'] === 'publication_succeeded', wp_json_encode( $server->events ) );
+        if ( 'draft' === ( $snapshot['publication_status'] ?? null ) ) {
+            ensure( 'complete' === $result['state'] && [ 'received_complete', 'publication_failed' ] === array_column( $server->events, 'kind' )
+                && 'publication_policy_unavailable' === $server->events[1]['reason'], wp_json_encode( $server->events ) );
+            ensure( ! isset( $result['payload']['plan'] ) && true === $result['payload']['native_absence_proof']['no_native_commit'], 'A category draft must be refused before writing.' );
+        } else {
+            ensure( $result['state'] === 'complete' && empty( $result['last_error'] ), wp_json_encode( $result ) );
+            ensure( end( $server->events )['kind'] === 'publication_succeeded', wp_json_encode( $server->events ) );
+        }
         ensure( $store->locks === [], 'Worker retained a lock.' );
         return $result;
     } finally { remove_filter( 'pre_http_request', [ $server, 'request' ], 1 ); }
@@ -184,6 +190,12 @@ $wire = $snapshot;
 $wire['publication_status'] = 'draft';
 $wire['configuration'] = ensure( Nova_Bridge_Suite_Posting_Protocol::public_configuration( $profile['template'] ) );
 $wire['content'] = $snapshot['destination_values'];
+$before_term = get_term( $id, 'product_cat', ARRAY_A );
+$before_meta = get_term_meta( $id );
+deliver_category( $wire, $connection );
+ensure( $before_term === get_term( $id, 'product_cat', ARRAY_A ) && $before_meta === get_term_meta( $id ), 'Draft delivery changed the live category or its fields.' );
+$wire['id'] = wp_generate_uuid4();
+$wire['publication_status'] = 'publish';
 $worker_update = deliver_category( $wire, $connection );
 ensure( $worker_update['target_id'] === $id, 'Worker selected a different category.' );
 $wire['id'] = wp_generate_uuid4(); $wire['url_id'] = '99';
@@ -194,6 +206,11 @@ if ( ! $parent ) {
 }
 $child_slug = 'nova-test-' . strtolower( wp_generate_password( 8, false ) );
 $wire['url'] = trailingslashit( get_term_link( $parent, 'product_cat' ) ) . $child_slug . '/';
+$wire['publication_status'] = 'draft';
+deliver_category( $wire, $connection );
+ensure( ! get_term_by( 'slug', $child_slug, 'product_cat' ), 'Draft delivery created a public category at a demo URL.' );
+$wire['id'] = wp_generate_uuid4();
+$wire['publication_status'] = 'publish';
 $created = deliver_category( $wire, $connection, true );
 $new_id = $created['target_id'];
 ensure( $new_id !== $id && get_field( 'seo_text', 'product_cat_' . $new_id, false ) !== '', 'Created category lost ACF content.' );

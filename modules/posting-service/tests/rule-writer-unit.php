@@ -41,11 +41,11 @@ function wp_cache_delete( $key, $group ) { return true; }
 function get_option( $key, $default = false ) { if ( $key === 'permalink_structure' ) { return $GLOBALS['permalink_structure'] ?? '/%postname%/'; } return $GLOBALS['options'][ $key ] ?? $default; }
 function add_option( $key, $value, $unused = '', $autoload = false ) { if ( isset( $GLOBALS['options'][ $key ] ) ) { return false; } $GLOBALS['options'][ $key ] = $value; return true; }
 function update_option( $key, $value, $autoload = false ) { $GLOBALS['options'][ $key ] = $value; if ( $GLOBALS['crash_update_checkpoint'] && ( $value['state'] ?? '' ) === 'saving' && ( $value['plan']['target_post_id'] ?? 0 ) > 0 ) { $GLOBALS['crash_update_checkpoint'] = false; throw new RuntimeException( 'Process lost before update save' ); } return true; }
-function get_post_type_object( $type ) { return in_array( $type, [ 'page', 'post' ], true ) ? (object) [ 'cap' => (object) [ 'create_posts' => 'edit_pages', 'edit_posts' => 'edit_pages' ] ] : null; }
+function get_post_type_object( $type ) { return in_array( $type, [ 'page', 'post' ], true ) ? (object) [ 'cap' => (object) [ 'create_posts' => 'edit_pages', 'edit_posts' => 'edit_pages', 'publish_posts' => 'publish_' . $type . 's' ] ] : null; }
 function post_type_exists( $type ) { return in_array( $type, [ 'page', 'post' ], true ); }
-function current_user_can( $cap, $id = 0 ) { return $GLOBALS['permission']; }
-function get_current_user_id() { return 1; }
-function wp_set_current_user( $id ) {}
+function current_user_can( $cap, $id = 0 ) { return $GLOBALS['permission'] && $cap !== ( $GLOBALS['denied_cap'] ?? '' ); }
+function get_current_user_id() { return $GLOBALS['rule_actor'] ?? 1; }
+function wp_set_current_user( $id ) { $GLOBALS['rule_actor'] = $id; }
 function get_locale() { return 'en_US'; }
 function wp_parse_url( $url ) { return parse_url( $url ); }
 function home_url( $path = '/' ) { return 'https://example.test' . $path; }
@@ -72,6 +72,15 @@ function wp_insert_post( $data, $error = false ) {
     if ( $GLOBALS['crash_insert'] ) { $GLOBALS['crash_insert'] = false; throw new RuntimeException( 'Response lost after reservation insert' ); }
     return $post->ID;
 }
+function wp_unique_post_slug( $slug, $id, $status, $type, $parent ) { return $slug; }
+function wp_update_post( $data, $error = false ) {
+    $id = $data['ID'];
+    check( ! empty( $GLOBALS['meta'][$id]['_elementor_data'] ) && 'draft' === get_post_status( $id ), 'Publication follows the saved Elementor document.' );
+    ++$GLOBALS['publications'];
+    $GLOBALS['posts'][$id]->post_status = $data['post_status'];
+    if ( ! empty( $GLOBALS['lose_publication'] ) ) { throw new RuntimeException( 'Lost publication response' ); }
+    return $id;
+}
 class Rule_Document { public function save( $data ) {} public function set_is_built_with_elementor( $flag ) {} public function is_editable_by_current_user() { return true; } }
 class Rule_Documents { public function get( $id, $cache = false ) { return new Rule_Document(); } }
 class Rule_Elements { public function get_element_types( $type = null ) { $types = $GLOBALS['missing_element'] ? [] : array_fill_keys( [ 'section', 'column', 'container' ], (object) [] ); return $type === null ? $types : ( $types[$type] ?? null ); } }
@@ -91,7 +100,7 @@ require_once __DIR__ . '/contract-fixture.php';
 $checks = 0;
 function check( $condition, $message ) { ++$GLOBALS['checks']; if ( ! $condition ) { throw new RuntimeException( $message ); } }
 function result( $value ) { if ( is_wp_error( $value ) ) { throw new RuntimeException( $value->get_error_code() . ': ' . $value->get_error_message() ); } return $value; }
-function reset_native() { $GLOBALS['options'] = $GLOBALS['posts'] = $GLOBALS['meta'] = $GLOBALS['filters'] = []; $GLOBALS['inserts'] = $GLOBALS['native_saves'] = 0; $GLOBALS['permission'] = true; $GLOBALS['missing_element'] = $GLOBALS['crash_insert'] = $GLOBALS['crash_save'] = $GLOBALS['drop_node'] = $GLOBALS['crash_update_checkpoint'] = $GLOBALS['native_link'] = false; $GLOBALS['permalink_structure'] = '/%postname%/'; }
+function reset_native() { $GLOBALS['options'] = $GLOBALS['posts'] = $GLOBALS['meta'] = $GLOBALS['filters'] = []; $GLOBALS['inserts'] = $GLOBALS['native_saves'] = $GLOBALS['publications'] = 0; $GLOBALS['permission'] = true; $GLOBALS['denied_cap'] = ''; $GLOBALS['lose_publication'] = $GLOBALS['missing_element'] = $GLOBALS['crash_insert'] = $GLOBALS['crash_save'] = $GLOBALS['drop_node'] = $GLOBALS['crash_update_checkpoint'] = $GLOBALS['native_link'] = false; $GLOBALS['permalink_structure'] = '/%postname%/'; }
 function op( $number ) { return '11111111-1111-4111-8111-' . sprintf( '%012d', $number ); }
 function profile() { $profile = Nova_Bridge_Suite_Content_Rules::preset(); $profile['revision'] = 1; return $profile; }
 function input() { return [ 'title' => "A creator's café \\path 😀", 'html' => '<h2>One</h2><p>First <strong>body</strong>.</p><h3>Two</h3><p>Second body.</p>' ]; }
@@ -246,15 +255,63 @@ $test_plan = result( Nova_Bridge_Suite_Rule_Writer::plan( $test_content, config(
 $test_saved = result( Nova_Bridge_Suite_Rule_Writer::apply( $test_plan, op( 401 ) ) );
 $posts[$test_saved['post_id']]->post_status = 'publish';
 $test_content['content_item_version_id'] = '502'; $test_content['version_number'] = 2;
-$test_plan = result( Nova_Bridge_Suite_Rule_Writer::plan( $test_content, config( $p ), [ 'operation_id' => op( 402 ) ] ) );
-$test_saved = result( Nova_Bridge_Suite_Rule_Writer::apply( $test_plan, op( 402 ) ) );
-check( $test_saved['cms_post_status'] === 'draft', 'A rules update returns a published application test item to draft.' );
+$test_plan = Nova_Bridge_Suite_Rule_Writer::plan( $test_content, config( $p ), [ 'operation_id' => op( 402 ) ] );
+check( is_wp_error( $test_plan ) && 'publish' === get_post_status( $test_saved['post_id'] ) && 1 === $native_saves, 'A demo delivery cannot edit or take a live page offline.' );
 reset_native(); [ $fixture, $store, $client ] = worker_fixture( $p );
 $test_snapshot = $fixture['snapshot']; $test_snapshot['url'] = 'https://example.test/lorem-ipsum-demo-service/';
 $fixture = nova_contract_fixture( [ 'content' => $test_snapshot ] ); $client->fixture = $fixture;
 $worker = new Nova_Bridge_Suite_Posting_Worker( $fixture['connection'], $store, $client );
 $test_job = result( $worker->process( $fixture['job'] ) );
 check( $test_job['state'] === 'complete' && $test_job['payload']['result']['cms_post_status'] === 'draft', 'Worker receipts confirm the application test item was committed as draft.' );
+// Status-bearing local rules follow NOVA, with a separate verified publication step.
+reset_native(); [ $fixture, $store, $client ] = worker_fixture( $p );
+$live = $fixture['snapshot']; $live['publication_status'] = 'publish';
+$client->fixture = $fixture = nova_contract_fixture( [ 'content' => $live ] );
+$worker = new Nova_Bridge_Suite_Posting_Worker( $fixture['connection'], $store, $client );
+$published = result( $worker->process( $fixture['job'] ) );
+check( 'complete' === $published['state'] && 'publish' === $published['payload']['result']['cms_post_status'] && 1 === $publications, 'An explicit NOVA publication reaches WordPress and the worker receipt.' );
+
+$publish = snapshot() + [ 'publication_status' => 'publish' ];
+foreach ( [ 'crash_save', 'lose_publication' ] as $loss ) {
+    reset_native(); $GLOBALS[$loss] = true;
+    $plan = result( Nova_Bridge_Suite_Rule_Writer::plan( $publish, config( $p ), [ 'operation_id' => op( 410 ) ] ) );
+    check( is_wp_error( Nova_Bridge_Suite_Rule_Writer::apply( $plan, op( 410 ) ) ), 'A lost response must be reconciled.' );
+    if ( 'crash_save' === $loss ) {
+        $posts[10]->post_content = 'Human revision';
+        update_post_meta( 10, '_wp_page_template', 'human-template.php' );
+        check( is_wp_error( Nova_Bridge_Suite_Rule_Writer::recover( $plan, op( 410 ) ) ) && ! $publications, 'Unconfirmed content needs review even if Elementor elements match.' );
+        check( is_wp_error( Nova_Bridge_Suite_Rule_Writer::apply( $plan, op( 410 ) ) ) && 'draft' === get_post_status( 10 )
+            && 'Human revision' === get_post( 10 )->post_content && ! $publications && 1 === $native_saves, 'A retry never promotes an unverified human edit.' );
+        continue;
+    }
+    $saved = result( Nova_Bridge_Suite_Rule_Writer::recover( $plan, op( 410 ) ) );
+    check( 'publish' === $saved['cms_post_status'] && 1 === $inserts && 1 === $native_saves && 1 === $publications, 'Recovery reuses one page, one verified document and one publication.' );
+}
+reset_native(); $denied_cap = 'publish_pages';
+check( is_wp_error( Nova_Bridge_Suite_Rule_Writer::plan( $publish, config( $p ), [ 'operation_id' => op( 411 ) ] ) ) && ! $inserts, 'Permission for posts does not imply permission to publish pages.' );
+$denied_cap = ''; $plan = result( Nova_Bridge_Suite_Rule_Writer::plan( $publish, config( $p ), [ 'operation_id' => op( 411 ) ] ) );
+$denied_cap = 'publish_pages';
+check( is_wp_error( Nova_Bridge_Suite_Rule_Writer::apply( $plan, op( 411 ) ) ) && ! $inserts, 'Withdrawal of publication permission before apply stops draft reservation.' );
+$denied_cap = ''; $drop_node = true;
+check( is_wp_error( Nova_Bridge_Suite_Rule_Writer::apply( $plan, op( 411 ) ) ) && 'draft' === get_post_status( 10 ) && ! $publications, 'A malformed Elementor save stays unpublished.' );
+reset_native();
+$draft = snapshot() + [ 'publication_status' => 'draft' ];
+$plan = result( Nova_Bridge_Suite_Rule_Writer::plan( $draft, config( $p ), [ 'operation_id' => op( 412 ) ] ) );
+$saved = result( Nova_Bridge_Suite_Rule_Writer::apply( $plan, op( 412 ) ) );
+$revision = snapshot( '502' ) + [ 'publication_status' => 'draft' ];
+$revision['content']['title'] = 'Draft changes';
+$different = array_replace( $revision, [ 'url' => 'https://example.test/other/', 'publication_status' => 'publish' ] );
+check( is_wp_error( Nova_Bridge_Suite_Rule_Writer::plan( $different, config( $p ), [ 'operation_id' => op( 416 ) ] ) )
+    && ! $publications && 1 === $native_saves, 'A reused URL identifier cannot publish an earlier draft at a different path.' );
+$next_plan = result( Nova_Bridge_Suite_Rule_Writer::plan( $revision, config( $p ), [ 'operation_id' => op( 413 ) ] ) );
+$posts[10]->post_status = 'publish'; $before = $meta;
+check( is_wp_error( Nova_Bridge_Suite_Rule_Writer::apply( $next_plan, op( 413 ) ) ) && $before === $meta && 1 === $native_saves, 'A page published after planning cannot receive a draft update.' );
+check( is_wp_error( Nova_Bridge_Suite_Rule_Writer::plan( $revision, config( $p ), [ 'operation_id' => op( 414 ) ] ) ) && 'publish' === get_post_status( 10 ) && 'Article' === $posts[10]->post_title, 'Draft intent rejects an existing live target and leaves its title and status intact.' );
+$posts[10]->post_status = 'draft'; $revision['publication_status'] = 'publish';
+$promotion = result( Nova_Bridge_Suite_Rule_Writer::plan( $revision, config( $p ), [ 'operation_id' => op( 415 ) ] ) );
+$updated = result( Nova_Bridge_Suite_Rule_Writer::apply( $promotion, op( 415 ) ) );
+check( $updated['post_id'] === $saved['post_id'] && 'publish' === get_post_status( 10 ) && 1 === $inserts && 1 === $publications, 'NOVA can publish the existing draft in place.' );
+
 // The administrator's interactive Create draft action shares the writer with delivery.
 function is_multisite() { return false; }
 define( 'NOVA_POSTING_ACTOR_USER_ID', 2 );
@@ -265,5 +322,11 @@ check( 1 === $inserts && 1 === $posts[$manual['post_id']]->post_author && 'draft
 reset_native();
 $automatic = result( Nova_Bridge_Suite_Rule_Writer::plan( snapshot(), config( $p ), [ 'operation_id' => op( 404 ) ] ) );
 check( is_wp_error( Nova_Bridge_Suite_Rule_Writer::apply( $automatic, op( 404 ) ) ) && ! $inserts, 'The same administrator cannot reserve a delivery on behalf of the dedicated account.' );
+reset_native(); [ $fixture, $store, $client ] = worker_fixture( $p );
+$client->fixture = $fixture = nova_contract_fixture( [ 'content' => $live ] );
+$connection = array_replace( $fixture['connection'], [ 'actor_user_id' => 2, 'author_user_id' => 2, 'dedicated_actor' => true ] );
+$worker = new Nova_Bridge_Suite_Posting_Worker( $connection, $store, $client );
+$published = result( $worker->process( $fixture['job'] ) );
+check( 'complete' === $published['state'] && 'publish' === $published['payload']['result']['cms_post_status'] && 2 === $posts[10]->post_author && 1 === $publications, 'The same NOVA snapshot publishes with an eligible dedicated account.' );
 echo 'PASS ' . $checks . " rule-writer native lifecycle checks.\n";
 }

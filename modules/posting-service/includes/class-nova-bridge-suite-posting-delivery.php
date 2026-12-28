@@ -441,7 +441,7 @@ final class Nova_Bridge_Suite_Posting_Delivery {
     private static function safe_error( $code ): string {
         if ( '' === $code ) { return ''; }
         if ( ! is_string( $code ) ) { return 'unclassified_error'; }
-        if ( 'nova_posting_url_scope' === $code || 'dedicated_actor_mismatch' === $code || 'nova_posting_queue_full' === $code || 'local_draft_required' === $code || in_array( $code, self::SAFE_ERRORS, true ) ) { return $code; }
+        if ( in_array( $code, [ 'nova_posting_url_scope', 'dedicated_actor_mismatch', 'nova_posting_queue_full', 'local_draft_required', 'publication_intent_mismatch', 'publication_policy_unavailable' ], true ) || in_array( $code, self::SAFE_ERRORS, true ) ) { return $code; }
         $base = substr( $code, 0, -12 );
         return substr( $code, -12 ) === '_retry_limit' && in_array( $base, self::SAFE_ERRORS, true ) ? $code : 'unclassified_error';
     }

@@ -7,7 +7,7 @@ use Nova_Bridge_Suite_Posting_Actor as Actor;
 use Nova_Bridge_Suite_Publication_Policy as Policy;
 
 delivery_check( null === Actor::configured_id() && 2 === Actor::dedicated_id(), 'Only the saved dashboard selection controls this site.' );
-delivery_check( 'draft' === Policy::publication( [ 'publication_status' => 'publish' ], 'draft' ), 'Local draft mappings apply to dashboard accounts.' );
+delivery_check( 'publish' === Policy::publication( [ 'publication_status' => 'publish' ], 'draft' ), 'A dashboard account does not override the delivery status.' );
 delivery_check( 'publish' === Policy::publication( [], 'publish' ), 'An approved live mapping can publish.' );
 $GLOBALS['worker_options'][Actor::CONNECTION_OPTION]['actor_user_id'] = 1;
 $blocked = $worker->process( $fixture['job'] );
