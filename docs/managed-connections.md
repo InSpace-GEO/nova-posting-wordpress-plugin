@@ -49,3 +49,7 @@ WordPress removal clears temporary delivery markers on the current site. The plu
 ## Rollback
 
 Pause new work and verify the journal before rollback. Keep the approved origin and site ID unchanged. Restore the verified package and compatible configuration together. Older versions can lack execution-account enforcement, image restrictions or update checks. Keep delivery paused until those boundaries have been verified again. Keep the journal intact, including blocked operations and [recovery history](delivery-journal.md).
+
+## Returning to dashboard credentials
+
+After removing all four connection constants, reload the connection form. If the stored dashboard destination differs, delivery stays paused. Enter the complete URL, site ID and both credentials again. Confirm the last managed destination to retain its queue, or confirm the displayed dashboard destination to switch. A switch archives the previous history and cancels pending work. A partially managed connection cannot authorize this transition.

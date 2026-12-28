@@ -57,6 +57,11 @@ final class Nova_Bridge_Suite_Posting_Settings {
         return Nova_WordPress_Environment::identity( $settings ) . ':' . Nova_WordPress_Environment::identity( $settings['pending_destination'] );
     }
 
+    private static function dashboard_return( array $settings ): bool {
+        return ! empty( $settings['managed_destination'] ) && ! empty( $settings['pending_destination'] )
+            && ! array_filter( self::CONFIG, 'defined' );
+    }
+
     /** This action can verify only a previously unrecorded destination with both credentials supplied externally. */
     public static function recovery_confirmation( array $settings ): ?string {
         if ( empty( $settings['pending_destination'] ) || isset( $settings['managed_destination'] )
@@ -267,9 +272,24 @@ final class Nova_Bridge_Suite_Posting_Settings {
             $next['base_url'] = $connection['base_url'] = $previous['base_url'];
         }
         if ( ! empty( $previous['pending_destination'] ) || isset( $input['confirm_managed_switch'] ) ) {
-            if ( empty( $previous['pending_destination'] ) || count( $managed ) !== count( self::CONFIG )
+            $dashboard = self::dashboard_return( $previous );
+            if ( $dashboard ) {
+                // Never reuse credentials retained from the installation before management.
+                foreach ( self::CONFIG as $field => $constant ) {
+                    if ( ! is_string( $input[$field] ?? null ) || '' === trim( $input[$field] ) ) {
+                        add_settings_error( self::OPTION, 'nova_posting_destination', 'Enter both credentials and the complete dashboard destination.' );
+                        return $old;
+                    }
+                }
+                $allowed = [ Nova_WordPress_Environment::identity( $previous ), Nova_WordPress_Environment::identity( $previous['pending_destination'] ) ];
+                if ( ! $connection['enabled'] || ! in_array( Nova_WordPress_Environment::identity( $connection ), $allowed, true ) ) {
+                    add_settings_error( self::OPTION, 'nova_posting_destination', 'Confirm the last managed destination or the displayed dashboard destination before making other changes.' );
+                    return $old;
+                }
+            }
+            if ( empty( $previous['pending_destination'] ) || ( ! $dashboard && count( $managed ) !== count( self::CONFIG ) )
                 || self::switch_confirmation( $previous ) !== ( $input['confirm_managed_switch'] ?? '' ) ) {
-                add_settings_error( self::OPTION, 'nova_posting_managed_switch', 'Check all four managed connection values and reload the form to confirm the new destination.' );
+                add_settings_error( self::OPTION, 'nova_posting_managed_switch', 'Reload the form and confirm the displayed connection. Managed switches require all four configuration values.' );
                 return $old;
             }
         }
@@ -447,6 +467,8 @@ JS;
                 echo '<label><input required type="checkbox" name="' . esc_attr( self::OPTION ) . '[recover_managed_destination]" value="' . esc_attr( $recovery ) . '"> I verified that this is the same service and site as before the upgrade.</label>';
                 echo '<p><button type="submit" class="button button-primary">Verify and resume existing connection</button></p>';
                 echo '</form>';
+            } elseif ( self::dashboard_return( $settings ) ) {
+                echo '<p>Site configuration was removed. Enter both dashboard credentials. Use the last managed address and site ID to keep the current queue, or confirm the displayed dashboard destination to switch.</p>';
             } elseif ( count( array_filter( self::CONFIG, 'defined' ) ) !== count( self::CONFIG ) ) {
                 echo '<p>Restore the last working configuration, or configure the full service URL, site ID, access token and signing secret together before retrying.</p>';
             }
@@ -457,7 +479,10 @@ JS;
             echo '<p>The previous public destination is missing. To change destinations, restore the previous configuration and verify it first.</p>';
         } elseif ( ! empty( $settings['pending_destination'] ) ) {
             echo '<p><strong>Changing destinations?</strong> The saved service is <code>' . esc_html( $settings['base_url'] ) . '</code> for site <code>' . esc_html( $settings['site_id'] ) . '</code>. Reconcile its pending work before switching.</p>';
-            echo '<p><label><input required type="checkbox" name="' . esc_attr( self::OPTION ) . '[confirm_managed_switch]" value="' . esc_attr( self::switch_confirmation( $settings ) ) . '"> Switch to the destination below and archive previous deliveries, cancelling pending work</label></p>';
+            $label = self::dashboard_return( $settings )
+                ? 'Return to dashboard credentials. I understand that changing destinations archives previous deliveries and cancels pending work.'
+                : 'Switch to the destination below and archive previous deliveries, cancelling pending work';
+            echo '<p><label><input required type="checkbox" name="' . esc_attr( self::OPTION ) . '[confirm_managed_switch]" value="' . esc_attr( self::switch_confirmation( $settings ) ) . '"> ' . esc_html( $label ) . '</label></p>';
         }
         foreach ( [ 'base_url' => 'NOVA service URL', 'site_id' => 'Website identifier (UUID)', 'token' => 'Website access token', 'webhook_secret' => 'Notification signing secret' ] as $key => $label ) {
             $secret = in_array( $key, [ 'token', 'webhook_secret' ], true );

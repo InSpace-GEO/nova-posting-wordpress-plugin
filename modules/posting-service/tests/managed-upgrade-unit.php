@@ -67,6 +67,21 @@ $alias = [ 'base_url' => 'https://OLD.EXAMPLE:443/', 'site_id' => $site, 'token'
 verify_upgrade( ! Connection::changed( $legacy, $alias ), 'A canonical alias is not a switch.' );
 verify_upgrade( true === Connection::save( $alias ) && ! isset( $options[Settings::OPTION]['history_archived'] ) && ! $wakes && ! $errors, 'A dashboard alias must not archive the journal or replay discovery.' );
 
+// Simulate the next request after removing all four constants. Old dashboard fields still exist.
+$recorded = [ 'base_url' => 'https://managed.example', 'site_id' => $site ];
+$options[Settings::OPTION] = $shadow = $legacy + [ 'managed_destination' => $recorded ];
+$previous = Settings::connection();
+verify_upgrade( ! $previous['enabled'] && empty( $previous['token'] ) && isset( $previous['pending_destination'] ), 'Do not resume with stale dashboard credentials.' );
+$return = $recorded + [ 'token' => 'fresh-dashboard-token', 'webhook_secret' => 'fresh-dashboard-secret',
+    'confirm_managed_switch' => Nova_WordPress_Environment::identity( $previous ) . ':' . Nova_WordPress_Environment::identity( $legacy ) ];
+foreach ( [ [ 'token' => '' ], [ 'webhook_secret' => '' ], [ 'confirm_managed_switch' => 'stale' ], [ 'base_url' => 'https://other.example' ] ] as $invalid ) {
+    verify_upgrade( $shadow === Settings::sanitize( $invalid + $return ), 'Reject stale, incomplete and unrelated dashboard confirmations.' );
+}
+$switched = Settings::sanitize( [ 'base_url' => $legacy['base_url'] ] + $return );
+verify_upgrade( ! isset( $switched['managed_destination'] ) && $switched['enabled'] && Connection::changed( $previous, $switched ), 'The confirmed dashboard destination must use the normal guarded archive path.' );
+verify_upgrade( true === Connection::save( $return ) && Settings::connection()['enabled'] && ! isset( $options[Settings::OPTION]['managed_destination'] )
+    && ! isset( $options[Settings::OPTION]['history_archived'] ) && Settings::connection()['token'] === $return['token'], 'Returning to dashboard control at the same address keeps the journal.' );
+$wakes = $errors = [];
 $admin = false;
 $writes = 0;
 define( 'NOVA_POSTING_SERVICE_URL', 'https://posting.example/' );
