@@ -197,9 +197,10 @@ foreach ( [ [ 'publish', 'draft' ], [ 'publish', 'publish' ], [ 'trash', 'publis
         check( get_post_status( $first['target_id'] ) === 'trash' && $inserts === 2, 'The original remains in the Trash.' );
         continue;
     }
-    check( $second['state'] === 'complete' && isset( $second['payload']['events']['publication_failed'] ) && ! isset( $second['payload']['result'] )
-        && 'publish' === get_post_status( $first['target_id'] ) && 1 === $saves && 1 === $inserts,
-        'The worker refuses a ' . $requested . ' demo update on a published page without a native save.' );
+    check( $second['state'] === 'complete' && $second['target_id'] === $first['target_id']
+        && 'publish' === ( $second['payload']['result']['cms_post_status'] ?? '' )
+        && 'publish' === get_post_status( $first['target_id'] ) && 2 === $saves && 1 === $inserts,
+        'An explicit ' . $requested . ' demo update retains the published page and reports the live status.' );
 }
 
 /** Simulate a process stop immediately after saving a plan, before any native work. */
