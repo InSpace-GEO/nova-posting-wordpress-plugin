@@ -69,12 +69,20 @@ check( is_wp_error( Writer::plan( $content, $configuration, [ 'operation_id' => 
 check( $inserts === 0, 'A rejected publication request creates no page.' );
 reset_native();
 check( 'preserve' === Policy::publication( [], 'preserve', 'publish' ), 'An absent status preserves the existing mapping behavior.' );
+check( 'draft' === Policy::publication( [], 'draft', 'publish' ), 'A status-less live update follows its saved draft mapping.' );
+$result = ok( Writer::apply( planned( 'core', 'page', '501', 890, 'publish' ), op( 890 ) ) );
+[ $legacy, $configuration ] = fixture( 'core', 'page', '502', 'draft' );
+unset( $legacy['publication_status'] );
+$plan = ok( Writer::plan( $legacy, $configuration, [ 'operation_id' => op( 891 ) ] ) );
+$updated = ok( Writer::apply( $plan, op( 891 ) ) );
+check( $updated['post_id'] === $result['post_id'] && 'draft' === get_post_status( $result['post_id'] ), 'Legacy draft mapping updates the existing item with its configured status.' );
 foreach ( [ '', 'draft', 'publish', 'private', 'pending', 'future' ] as $existing ) {
     $expected = in_array( $existing, [ '', 'draft' ], true ) ? 'draft' : 'unsupported';
     check( ( 'publish' === $existing ? 'publish' : $expected ) === Policy::publication( [ 'publication_status' => 'draft' ], 'publish', $existing ), 'Only a published target may stay live on a draft request.' );
     foreach ( [ [], [ 'publication_status' => 'draft' ], [ 'publication_status' => 'publish' ] ] as $request ) {
         $request['url'] = '/lorem-ipsum-demo-service/';
-        check( $expected === Policy::publication( $request, 'publish', $existing ), 'A demo delivery may only create or update a draft.' );
+        $demo_expected = 'publish' === $existing && isset( $request['publication_status'] ) ? 'publish' : $expected;
+        check( $demo_expected === Policy::publication( $request, 'publish', $existing ), 'Status-bearing demo retries preserve an already published target.' );
     }
 }
 echo 'PASS ' . ( $checks - $before_checks ) . " publication-status assertions\n";

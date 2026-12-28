@@ -21,12 +21,13 @@ function wp_cache_delete( $key, $group = '' ) {
 }
 
 /** Run identical frozen delivery and journal checks for each execution account source. */
-function publication_worker_fixture( array $connection, string $requested, string $existing ): array {
+function publication_worker_fixture( array $connection, string $requested, string $existing, bool $demo = false ): array {
     Contract_Test_Writer::reset();
     Contract_Test_Writer::$status = $existing;
     Contract_Test_Writer::$context = null;
     $snapshot = nova_contract_fixture()['snapshot'];
     $snapshot['publication_status'] = $requested;
+    if ( $demo ) { $snapshot['url'] = 'https://example.test/lorem-ipsum-demo-service/'; }
     $fixture = nova_contract_fixture( [ 'content' => $snapshot ] );
     $configuration = $fixture['configuration'];
     $configuration['local']['routing']['publication'] = 'draft' === $requested ? 'publish' : 'draft';
@@ -56,6 +57,12 @@ function check_rejected_publication( array $connection, string $requested, strin
 
 function check_worker_publication( array $connection ): void {
     $original_server = $GLOBALS['server'];
+    foreach ( [ 'publish', 'draft' ] as $status ) {
+        [ $job, $store, $server, $worker ] = publication_worker_fixture( $connection, $status, 'publish', true );
+        $demo = $worker->process( $job );
+        delivery_check( 'complete' === $demo['state'] && 'publish' === $demo['payload']['result']['cms_post_status']
+            && 1 === Contract_Test_Writer::$apply, 'A status-bearing demo retry preserves publication and reports the live result.' );
+    }
     [ $job, $store, $server, $worker ] = publication_worker_fixture( $connection, 'draft', 'publish' );
     $result = $worker->process( $job );
     $receipt = json_decode( $server->posts[1], true );

@@ -341,7 +341,7 @@ final class Nova_Bridge_Suite_Posting_Worker {
         if ( ! $draft && ( ! $native || 'publish' !== $requested ) ) { return null; }
         $context = $payload['context'] ?? [];
         $live = $context['live_update_id'] ?? 0;
-        if ( $native && $live && 'draft' === $requested && 'update' === ( $context['operation'] ?? null )
+        if ( $native && $live && $draft && isset( $content['publication_status'] ) && 'update' === ( $context['operation'] ?? null )
             && $live === ( $context['target_post_id'] ?? 0 )
             && 'publish' === Nova_Bridge_Suite_Publication_Policy::publication( $content, 'draft', 'publish' ) ) {
             if ( $refresh && function_exists( 'wp_cache_delete' ) ) { wp_cache_delete( $live, 'posts' ); }
@@ -622,7 +622,8 @@ final class Nova_Bridge_Suite_Posting_Worker {
                     return $this->native_failure( $job, $snapshot, 'publishing_user_unavailable', [ 'no_native_commit' => true, 'boundary' => 'before_apply' ], 'The execution account lacks permission to publish or update this live destination.' );
                 }
                 // Only a target already live at routing may receive this exception on retries.
-                if ( 'update' === $operation && 'draft' === ( $snapshot['publication_status'] ?? null ) && 'publish' === $desired && ! $static_term && ! $shared_translation ) {
+                if ( 'update' === $operation && 'publish' === $desired && ! $static_term && ! $shared_translation
+                    && isset( $snapshot['publication_status'] ) && ( 'draft' === $snapshot['publication_status'] || Nova_Bridge_Suite_Publication_Policy::test_url( $snapshot['url'] ?? null ) ) ) {
                     $context['live_update_id'] = $target;
                 }
                 $job = $this->save_payload( $job, [ 'configuration' => $configuration, 'selected_policy' => $selected, 'context' => $context, 'native_writer' => $writer_name ], 'received' );

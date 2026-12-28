@@ -41,6 +41,12 @@ foreach ( [ 'service_page', 'blog' ] as $type ) {
     $live = ok( Nova_Bridge_Suite_Owned_CPT_Writer::plan( $update, $config, [ 'operation_id' => uuid( 403 ) ] ) );
     check( 'publish' === $live['desired_status'], 'A fresh draft request preserves live custom post visibility.' );
     check( $before == get_post( $id ) && $fields === $meta && 1 === $saves && 1 === $inserts, 'Live content and custom fields remain untouched.' );
+    unset( $update['publication_status'] );
+    $config['local']['routing']['publication'] = 'draft';
+    $config['profile_digest'] = hash( 'sha256', Nova_Bridge_Suite_Writing_Adapter::canonical_json( $config['local'] ) );
+    $legacy = ok( Nova_Bridge_Suite_Owned_CPT_Writer::plan( $update, $config, [ 'operation_id' => uuid( 404 ) ] ) );
+    $result = ok( Nova_Bridge_Suite_Owned_CPT_Writer::apply( $legacy, uuid( 404 ) ) );
+    check( $result['post_id'] === $id && 'draft' === get_post_status( $id ), 'A legacy update follows the configured draft mapping.' );
 }
 foreach(['service_page','blog'] as $type){
     foreach(['/article/','article/'] as $relative){

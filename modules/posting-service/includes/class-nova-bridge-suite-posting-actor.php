@@ -112,9 +112,7 @@ final class Nova_Bridge_Suite_Posting_Actor {
             && 'draft' === ( $plan['context']['desired_status'] ?? 'draft' );
         $user = get_userdata( $id );
         if ( ! $user ) { return false; }
-        if ( $draft ) {
-            return ! $target || 'draft' === get_post_status( $target );
-        }
+        if ( $draft && ( ! $target || 'draft' === get_post_status( $target ) ) ) { return true; }
         // Native writers also check the exact new post type and fields during planning and apply.
         if ( ( $native || 'dictionary_translation' === $writer ) && ( $target || ! empty( $plan['post_type'] ) ) ) {
             $type = get_post_type_object( $target ? get_post_type( $target ) : $plan['post_type'] );

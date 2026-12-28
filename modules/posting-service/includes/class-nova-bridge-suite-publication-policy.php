@@ -19,16 +19,24 @@ final class Nova_Bridge_Suite_Publication_Policy {
         return 'draft' === get_post_status( $id );
     }
 
+    /** Only an already live item in a sealed legacy plan can follow a mapping back to draft. */
+    public static function legacy_draft( array $plan, int $id ): bool {
+        return ! empty( $plan['legacy_draft'] ) && $id === $plan['target_post_id']
+            && 'publish' === ( $plan['native_before']['status'] ?? '' ) && 'publish' === get_post_status( $id );
+    }
+
     /** A mapping is a fallback for older deliveries. Choosing a user never changes publication intent. */
     public static function publication( array $content, string $configured, string $existing_status = '' ): string {
         $explicit = array_key_exists( 'publication_status', $content );
         $requested = $explicit ? $content['publication_status'] : $configured;
         if ( $explicit && ! in_array( $requested, [ 'draft', 'publish' ], true ) ) { return 'unsupported'; }
-        // Explicit draft updates preserve an already published native target.
-        if ( $explicit && 'draft' === $requested && 'publish' === $existing_status && ! self::test_url( $content['url'] ?? null ) ) {
+        $demo = self::test_url( $content['url'] ?? null );
+        // Legacy mappings choose the status. Explicit demo retries keep the existing visibility.
+        if ( ! $explicit && ! $demo && 'draft' === $configured ) { return $configured; }
+        if ( $explicit && 'publish' === $existing_status && ( 'draft' === $requested || $demo ) ) {
             return 'publish';
         }
-        if ( 'draft' === $requested || self::test_url( $content['url'] ?? null ) ) {
+        if ( 'draft' === $requested || $demo ) {
             return '' === $existing_status || 'draft' === $existing_status ? 'draft' : 'unsupported';
         }
         if ( 'draft' === $existing_status && 'publish' === $requested && class_exists( 'Nova_WordPress_Halo_Manifest' )
