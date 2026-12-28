@@ -174,16 +174,54 @@ function deliver_category( array $snapshot, array $connection, bool $lose_succes
             $result['state'] = 'running'; $result = ensure( $worker->process( $result ) );
             ensure( wp_count_terms( [ 'taxonomy' => 'product_cat', 'hide_empty' => false ] ) === $before, 'Receipt retry created another category.' );
         }
-        ensure( $result['state'] === 'complete' && empty( $result['last_error'] ), wp_json_encode( $result ) );
-        ensure( end( $server->events )['kind'] === 'publication_succeeded', wp_json_encode( $server->events ) );
+        if ( 'draft' === ( $snapshot['publication_status'] ?? null ) ) {
+            ensure( 'complete' === $result['state'] && [ 'received_complete', 'publication_failed' ] === array_column( $server->events, 'kind' )
+                && 'publication_policy_unavailable' === $server->events[1]['reason'], wp_json_encode( $server->events ) );
+            ensure( ! isset( $result['payload']['plan'] ) && true === $result['payload']['native_absence_proof']['no_native_commit'], 'A category draft must be refused before writing.' );
+        } else {
+            ensure( $result['state'] === 'complete' && empty( $result['last_error'] ), wp_json_encode( $result ) );
+            ensure( end( $server->events )['kind'] === 'publication_succeeded', wp_json_encode( $server->events ) );
+        }
         ensure( $store->locks === [], 'Worker retained a lock.' );
         return $result;
     } finally { remove_filter( 'pre_http_request', [ $server, 'request' ], 1 ); }
+}
+// Exercise the same worker with a scoped publisher on a disposable site.
+if ( '1' === getenv( 'NOVA_TEST_CATEGORY_ACTOR' ) ) {
+    $member_id = ensure( wp_insert_user( [
+        'user_login' => 'category-' . wp_generate_uuid4(), 'user_pass' => wp_generate_password( 40 ), 'role' => 'author',
+    ] ) );
+    $member = new WP_User( $member_id );
+    $caps = get_taxonomy( 'product_cat' )->cap;
+    $member->add_cap( $caps->manage_terms );
+    $member->add_cap( $caps->edit_terms );
+    ensure( ! user_can( $member, 'manage_options' ) && Nova_Bridge_Suite_Posting_Actor::dedicated_eligible( $member_id ), 'Expected a non-administrative category manager.' );
+    define( 'NOVA_POSTING_ACTOR_USER_ID', $member_id );
+    $connection['actor_user_id'] = $member_id;
+    $connection['dedicated_actor'] = true;
+    // This fixture also maps two protected SEO fields. Model explicit field-level
+    // authorization on this test site without granting generic metadata rights.
+    foreach ( [ '_seopress_titles_title', '_seopress_titles_desc' ] as $key ) {
+        ensure( ! user_can( $member, 'edit_term_meta', $id, $key ), 'Taxonomy permissions alone must not grant protected metadata access.' );
+        add_filter( "auth_term_meta_{$key}_for_product_cat", static function ( $allowed, $field, $term_id, $user_id ) use ( $member_id ) {
+            return $allowed || ( $member_id === $user_id && user_can( $user_id, 'edit_term', $term_id ) );
+        }, 10, 4 );
+        ensure( user_can( $member, 'edit_term_meta', $id, $key ), 'The mapped SEO field must have a separate permission.' );
+    }
+    $category_actors = [];
+    $observe_actor = static function () use ( &$category_actors ) { $category_actors[] = get_current_user_id(); };
+    add_action( 'edited_product_cat', $observe_actor );
 }
 $wire = $snapshot;
 $wire['publication_status'] = 'draft';
 $wire['configuration'] = ensure( Nova_Bridge_Suite_Posting_Protocol::public_configuration( $profile['template'] ) );
 $wire['content'] = $snapshot['destination_values'];
+$before_term = get_term( $id, 'product_cat', ARRAY_A );
+$before_meta = get_term_meta( $id );
+deliver_category( $wire, $connection );
+ensure( $before_term === get_term( $id, 'product_cat', ARRAY_A ) && $before_meta === get_term_meta( $id ), 'Draft delivery changed the live category or its fields.' );
+$wire['id'] = wp_generate_uuid4();
+$wire['publication_status'] = 'publish';
 $worker_update = deliver_category( $wire, $connection );
 ensure( $worker_update['target_id'] === $id, 'Worker selected a different category.' );
 $wire['id'] = wp_generate_uuid4(); $wire['url_id'] = '99';
@@ -194,6 +232,11 @@ if ( ! $parent ) {
 }
 $child_slug = 'nova-test-' . strtolower( wp_generate_password( 8, false ) );
 $wire['url'] = trailingslashit( get_term_link( $parent, 'product_cat' ) ) . $child_slug . '/';
+$wire['publication_status'] = 'draft';
+deliver_category( $wire, $connection );
+ensure( ! get_term_by( 'slug', $child_slug, 'product_cat' ), 'Draft delivery created a public category at a demo URL.' );
+$wire['id'] = wp_generate_uuid4();
+$wire['publication_status'] = 'publish';
 $created = deliver_category( $wire, $connection, true );
 $new_id = $created['target_id'];
 ensure( $new_id !== $id && get_field( 'seo_text', 'product_cat_' . $new_id, false ) !== '', 'Created category lost ACF content.' );
@@ -204,6 +247,10 @@ $wire['id'] = wp_generate_uuid4();
 $test_update = deliver_category( $wire, $connection );
 ensure( $test_update['target_id'] === $new_id && $test_update['payload']['context']['desired_status'] === 'publish', 'Category test URL update failed to publish.' );
 echo "Category demo URL creation, update and retry published successfully.\n";
+if ( isset( $observe_actor ) ) {
+    remove_action( 'edited_product_cat', $observe_actor );
+    ensure( $category_actors && [ $member_id ] === array_values( array_unique( $category_actors ) ), 'Category worker used an unexpected account.' );
+}
 
 // Another administrator changing a selected value after planning must win.
 $context['operation_id'] = wp_generate_uuid4();

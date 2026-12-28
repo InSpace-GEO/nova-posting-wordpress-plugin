@@ -18,9 +18,9 @@ foreach ( [ 'informative', 'service', 'category' ] as $kind ) {
     $posts[$saved['post_id']]->post_status = 'publish';
     [ $content, $configuration ] = fixture( 'core', 'page', '502', 'preserve' );
     $content['url'] = 'https://fixture.test/' . $slug . '/';
-    $plan = ok( Nova_Bridge_Suite_Stored_Layout_Writer::plan( $content, $configuration, [ 'operation_id' => op( 402 ) ] ) );
-    $saved = ok( Nova_Bridge_Suite_Stored_Layout_Writer::apply( $plan, op( 402 ) ) );
-    check( $saved['cms_post_status'] === 'draft' && $inserts === 1, 'A test update overrides preserve without another page.' );
+    $before = clone $posts[$saved['post_id']];
+    $plan = Nova_Bridge_Suite_Stored_Layout_Writer::plan( $content, $configuration, [ 'operation_id' => op( 402 ) ] );
+    check( is_wp_error( $plan ) && $before == get_post( $saved['post_id'] ) && $inserts === 1, 'Demo updates cannot demote an existing live page.' );
 }
 foreach ( [ '/normal/', '/lorem-ipsum-demo-service-copy/', '/lorem-ipsum-demo-services/', '/normal/?next=/lorem-ipsum-demo-category/', '/normal/#/lorem-ipsum-demo-informative/' ] as $path ) {
     check( ! Nova_Bridge_Suite_Publication_Policy::test_url( 'https://fixture.test' . $path ), 'Ordinary paths retain their publication policy.' );
@@ -37,9 +37,10 @@ foreach ( [ '/frozen-status/', '/lorem-ipsum-demo-service/' ] as $path ) {
     [ $content, $configuration ] = fixture( 'core', 'page', '502', 'publish' );
     $content['url'] = 'https://fixture.test' . $path;
     $content['publication_status'] = 'draft';
-    $plan = ok( Nova_Bridge_Suite_Stored_Layout_Writer::plan( $content, $configuration, [ 'operation_id' => op( 451 ) ] ) );
-    $saved = ok( Nova_Bridge_Suite_Stored_Layout_Writer::apply( $plan, op( 451 ) ) );
-    check( $saved['cms_post_status'] === 'publish' && $inserts === 1, 'A frozen draft update retains the existing ordinary or demo publication state.' );
+    $before = clone $posts[$saved['post_id']];
+    $plan = Nova_Bridge_Suite_Stored_Layout_Writer::plan( $content, $configuration, [ 'operation_id' => op( 451 ) ] );
+    $updated = ok( Nova_Bridge_Suite_Stored_Layout_Writer::apply( ok( $plan ), op( 451 ) ) );
+    check( 'publish' === $updated['cms_post_status'] && $saved['post_id'] === $updated['post_id'] && 1 === $inserts, 'A status-bearing retry keeps an existing ordinary or demo page live.' );
 }
 require_once dirname( __DIR__ ) . '/includes/class-nova-bridge-suite-translation-writer.php';
 $test_content = [ 'url' => '/lorem-ipsum-demo-category/' ];

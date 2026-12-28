@@ -96,7 +96,11 @@ function contract_plan( array $fixture ): array { global $wpdb; $fixture['snapsh
 function contract_complete( array $plan ): array { $result = contract_result( Nova_Bridge_Suite_Mapped_Writer::apply( $plan, $plan['context']['operation_id'] ) ); return contract_result( Nova_Bridge_Suite_Mapped_Writer::finish( $plan, $result ) ); }
 
 $base = nova_writer_fixture(); $wpdb = new Writer_Contract_DB( $base['snapshot'] );
-$p = contract_plan( $base ); $done = contract_complete( $p );
+$p = contract_plan( $base );
+check( true === Nova_Bridge_Suite_Mapped_Writer::can_replan( $p, $p['context']['operation_id'] ), 'An untouched mapped operation has no marker or version fence.' );
+contract_error( Nova_Bridge_Suite_Mapped_Writer::can_replan( $p, nova_writer_fixture_uuid( 'wrong-operation' ) ), 'plan_integrity' );
+$done = contract_complete( $p );
+check( false === Nova_Bridge_Suite_Mapped_Writer::can_replan( $p, $p['context']['operation_id'] ), 'A persisted operation marker prevents re-planning.' );
 check( $done['state'] === 'complete' && $wpdb->snapshot( 7 )['post']['post_title'] === $base['content']['content']['h1'], 'Native effects and completed version fence persist together.' );
 $late = $base; $late['content']['content_item_id'] = '999'; $late['content']['version_number'] = 12; $late['context']['operation_id'] = nova_writer_fixture_uuid( 'other-content' ); $late['content']['content']['h1'] = 'Must not overwrite'; nova_writer_fixture_refresh( $late );
 $before = $wpdb->data; $late_plan = contract_plan( $late ); contract_error( Nova_Bridge_Suite_Mapped_Writer::apply( $late_plan, $late_plan['context']['operation_id'] ), 'target_conflict' ); check( $wpdb->data === $before, 'Different content identity changes zero native rows.' );
@@ -104,6 +108,7 @@ $absent_late = contract_result( Nova_Bridge_Suite_Mapped_Writer::recover( $late_
 $equal = $base; $equal['context']['operation_id'] = nova_writer_fixture_uuid( 'equal-impostor' ); $equal['context']['attempt_id'] = nova_writer_fixture_uuid( 'different-attempt' ); $equal_plan = contract_plan( $equal ); contract_error( Nova_Bridge_Suite_Mapped_Writer::apply( $equal_plan, $equal_plan['context']['operation_id'] ), 'older_version' );
 check( contract_result( Nova_Bridge_Suite_Mapped_Writer::recover( $p, $p['context']['operation_id'] ) )['post_id'] === 7, 'Identical delivery operation recovers without a new write.' );
 $saved_rows = $wpdb->data[$wpdb->postmeta]; foreach ( $wpdb->data[$wpdb->postmeta] as $id => $row ) { if ( strpos( $row['meta_key'], '_nova_writer_op_' ) === 0 ) { unset( $wpdb->data[$wpdb->postmeta][$id] ); } }
+check( false === Nova_Bridge_Suite_Mapped_Writer::can_replan( $p, $p['context']['operation_id'] ), 'Native evidence prevents replacement even if the operation marker is missing.' );
 contract_error( Nova_Bridge_Suite_Mapped_Writer::recover( $p, $p['context']['operation_id'] ), 'ambiguous_marker' ); $wpdb->data[$wpdb->postmeta] = $saved_rows;
 $new = $base; $new['content']['version_number'] = 2; $new['content']['content_item_version_id'] = '92'; $new['content']['id'] = nova_writer_fixture_uuid( 'delivery-version-2' ); $new['context']['operation_id'] = nova_writer_fixture_uuid( 'version-2' ); $new['context']['attempt_id'] = nova_writer_fixture_uuid( 'attempt-version-2' ); $new['content']['content']['h1'] = 'Newer same content'; nova_writer_fixture_refresh( $new ); contract_complete( contract_plan( $new ) );
 check( contract_result( Nova_Bridge_Suite_Mapped_Writer::recover( $p, $p['context']['operation_id'] ) )['superseded'] === true, 'Completed earlier delivery reconciles after a newer version.' );

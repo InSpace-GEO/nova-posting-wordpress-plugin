@@ -194,6 +194,8 @@ check( Writer::descriptor( $plan['content'], $wrong_mapping )->code === 'nova_we
 $draft_mapping = $plan['configuration'];
 $draft_mapping['local']['routing']['publication'] = 'draft';
 check( Writer::descriptor( $plan['content'], $draft_mapping )->code === 'nova_weglot_source_publication', 'A draft mapping cannot silently publish a production source' );
+check( ! is_wp_error( Writer::descriptor( [ 'publication_status' => 'publish' ] + $plan['content'], $draft_mapping ) ), 'Explicit publication takes precedence over the fallback for a shared original.' );
+check( Writer::descriptor( [ 'publication_status' => 'draft' ] + $plan['content'], $plan['configuration'] )->code === 'nova_weglot_source_publication', 'A draft cannot create a public original.' );
 $bad_profile = $plan['configuration'];
 $bad_profile['profile_digest'] = 'changed';
 check( Writer::plan( $plan['content'], $bad_profile, ['operation_id' => $plan['operation_id']] )->code === 'nova_weglot_source_mapping', 'Changed profile is rejected before translation or creation' );

@@ -44,6 +44,12 @@ async function fixture(status, later = []) {
     check(unauthorized.text().includes('Delivery is stopped until access is restored'), '401 accurately describes the stop-all state');
     const disabled = await fixture({ enabled: false, jobs: [], discovery: {} });
     check(disabled.text().includes('Save the NOVA connection details and posting user') && disabled.text().includes('No delivery jobs yet.') && !disabled.button('Recheck NOVA access'), 'Unconfigured status shows the next step without a recovery action');
+    for (const [code, expected] of Object.entries({https_required: 'HTTPS REST URL', token_storage: 'database availability', transport_error: 'TLS certificate', http_error: 'error or redirect', callback_timeout: 'in time'})) {
+        const issue = await fixture({enabled: true, jobs: [], last_continuation_failure: {code, at: 1760000000, message: 'private-response'}});
+        check(issue.text().includes('Last batch continuation issue on ') && issue.text().includes(expected) && issue.text().includes('WP-Cron can resume') && issue.text().includes('No delivery jobs yet.') && !issue.text().includes('private-response'), code + ' is explained even with no visible jobs');
+    }
+    const unknown = await fixture({enabled: true, jobs: [], last_continuation_failure: {code: 'private-code', at: 1760000000}});
+    check(!unknown.text().includes('private-code') && !unknown.text().includes('continuation issue'), 'Unrecognized diagnostics stay private');
     const failed = await fixture(restricted, [{ ok: false, data: { message: 'Refresh the Mapping page.' } }, { ok: true, data: restricted }]);
     await failed.button('Recheck NOVA access').events.click();
     check(failed.host.all().some(item => item.attributes.role === 'alert' && item.textContent === 'Refresh the Mapping page.') && failed.host.attributes['aria-busy'] === 'false', 'Failed authorization recheck displays the safe error and releases busy state');

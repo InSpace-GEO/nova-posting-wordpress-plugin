@@ -101,7 +101,7 @@ foreach ( [ 'INSERT INTO', 'DELETE FROM wp_nova_posting_jobs', 'DELETE FROM wp_n
     if ( $failure === 'settings' ) { $fail_save = true; } else { $wpdb->fail = $failure; }
     assert_switch( is_wp_error( Nova_Bridge_Suite_Posting_Connection::save( [ 'base_url' => 'https://prod.example' ] ) ), 'A failed switch reports an error.' );
     assert_switch( [ $wpdb->jobs, $wpdb->discovery, $options ] === $before && $wpdb->archive === [], 'Every storage failure restores the old connection, jobs and discovery.' );
-    assert_switch( ! Nova_Bridge_Suite_Posting_Connection::saving() && in_array( 'alloptions', $cache_deletes, true ), 'Failure releases save mode and invalidates cached transaction state.' );
+    assert_switch( ! Nova_Bridge_Suite_Posting_Connection::saving() && in_array( Nova_Bridge_Suite_Posting_Settings::OPTION, $cache_deletes, true ) && ! in_array( 'alloptions', $cache_deletes, true ), 'Failure releases save mode and invalidates only the affected transaction state.' );
 }
 fixture(); $before = [ $wpdb->jobs, $wpdb->discovery ];
 assert_switch( true === Nova_Bridge_Suite_Posting_Connection::save( [ 'token' => 'rotated' ] ) && [ $wpdb->jobs, $wpdb->discovery ] === $before && $wpdb->archive === [], 'Credential rotation keeps active work and history.' );

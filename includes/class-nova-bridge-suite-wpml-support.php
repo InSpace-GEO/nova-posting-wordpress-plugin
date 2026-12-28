@@ -223,7 +223,7 @@ final class Nova_Bridge_Suite_WPML_Support {
 
 		self::bootstrap_runtime();
 
-		if ( self::should_register_option_localization_hooks() ) {
+		if ( ! self::is_admin_content_write() ) {
 			self::bootstrap_option_localization_hooks();
 		}
 	}
@@ -261,26 +261,56 @@ final class Nova_Bridge_Suite_WPML_Support {
 	}
 
 	/**
-	 * Skip localized option shadowing during post mutations.
-	 *
-	 * Admin post saves/deletes and mutating REST requests can trigger WPML,
-	 * Elementor, WooCommerce and settings lookups while WordPress is already in
-	 * a write flow. Keep the lightweight multilingual config hooks, but avoid
-	 * localized option shadowing there because it can recurse through language
-	 * resolution and cause very large memory spikes.
+	 * Only core post, page and attachment mutations skip localized settings.
+	 * Network plugins may load before $pagenow. Core also rebuilds $_REQUEST
+	 * after plugin load, so read POST and GET directly, in that order.
 	 */
-	private static function should_register_option_localization_hooks(): bool {
-		if ( function_exists( 'nova_bridge_suite_is_admin_content_write_request' ) && nova_bridge_suite_is_admin_content_write_request() ) {
+	private static function is_admin_content_write(): bool {
+		if ( ! is_admin() ) {
 			return false;
 		}
 
-		if ( ! defined( 'REST_REQUEST' ) || ! REST_REQUEST ) {
-			return true;
+		$screen = $GLOBALS['pagenow'] ?? basename( (string) ( $_SERVER['SCRIPT_NAME'] ?? '' ) );
+		$action = $_POST['action'] ?? $_GET['action'] ?? '';
+		$post   = 'POST' === ( $_SERVER['REQUEST_METHOD'] ?? '' );
+
+		if ( 'post.php' === $screen ) {
+			// Trash, restore and permanent deletion can be nonce-protected links.
+			if ( in_array( $action, [ 'trash', 'untrash', 'delete' ], true ) ) {
+				return true;
+			}
+
+			return $post && ( isset( $_POST['deletepost'] ) || 'dopreview' === ( $_POST['wp-preview'] ?? '' )
+				|| in_array( $action, [ 'post', 'postajaxpost', 'post-quickdraft-save', 'editpost', 'editattachment', 'preview' ], true ) );
 		}
 
-		$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( (string) $_SERVER['REQUEST_METHOD'] ) : 'GET';
+		if ( 'edit.php' === $screen && ! isset( $_GET['page'] ) ) {
+			if ( isset( $_POST['delete_all'] ) || isset( $_GET['delete_all'] ) || isset( $_POST['delete_all2'] ) || isset( $_GET['delete_all2'] ) ) {
+				return true;
+			}
 
-		return in_array( $method, [ 'GET', 'HEAD', 'OPTIONS' ], true );
+			$filter = $_POST['filter_action'] ?? $_GET['filter_action'] ?? '';
+			return empty( $filter ) && in_array( $action, [ 'edit', 'trash', 'untrash', 'delete' ], true );
+		}
+
+		return 'admin-ajax.php' === $screen && $post
+			&& ( in_array( $action, [ 'inline-save', 'delete-post', 'delete-page', 'trash-post', 'untrash-post' ], true )
+				|| ( 'heartbeat' === $action && ! empty( $_POST['data']['wp_autosave'] ) ) );
+	}
+
+	/**
+	 * Core sets REST_REQUEST after plugin load. Check at option access time so
+	 * REST writes cannot recurse through language resolution. Match the method
+	 * override order used by WP_REST_Server, leaving non-REST form posts alone.
+	 */
+	private static function is_rest_mutation(): bool {
+		if ( ! defined( 'REST_REQUEST' ) || ! REST_REQUEST ) {
+			return false;
+		}
+
+		$method = $_GET['_method'] ?? $_SERVER['HTTP_X_HTTP_METHOD_OVERRIDE'] ?? $_SERVER['REQUEST_METHOD'] ?? 'GET';
+
+		return ! is_string( $method ) || ! in_array( strtoupper( $method ), [ 'GET', 'HEAD', 'OPTIONS' ], true );
 	}
 
 	/**
@@ -381,7 +411,7 @@ final class Nova_Bridge_Suite_WPML_Support {
 	 * @return void
 	 */
 	public static function register_localized_settings( string $group, array $options ): void {
-		if ( ! self::is_multilingual_active() ) {
+		if ( self::is_rest_mutation() || ! self::is_multilingual_active() ) {
 			return;
 		}
 
@@ -411,7 +441,7 @@ final class Nova_Bridge_Suite_WPML_Support {
 	 * @return mixed
 	 */
 	public static function filter_allowed_options( $allowed_options ) {
-		if ( ! is_array( $allowed_options ) ) {
+		if ( ! is_array( $allowed_options ) || self::is_rest_mutation() ) {
 			return $allowed_options;
 		}
 
@@ -451,7 +481,7 @@ final class Nova_Bridge_Suite_WPML_Support {
 	 * @return mixed
 	 */
 	public static function filter_nondefault_option_updates( $value, $option, $old_value ) {
-		if ( ! is_string( $option ) || '' === $option || ! self::is_localized_settings_save_request() ) {
+		if ( ! is_string( $option ) || '' === $option || ! self::is_localized_settings_save_request() || self::is_rest_mutation() ) {
 			return $value;
 		}
 
@@ -1022,7 +1052,7 @@ final class Nova_Bridge_Suite_WPML_Support {
 	}
 
 	private static function should_use_localized_option( string $option ): bool {
-		if ( ! self::is_multilingual_active() || ! in_array( $option, self::get_localized_base_options(), true ) ) {
+		if ( self::is_rest_mutation() || ! self::is_multilingual_active() || ! in_array( $option, self::get_localized_base_options(), true ) ) {
 			return false;
 		}
 

@@ -60,21 +60,97 @@ final class Nova_Bridge_Suite_Posting_Connection {
     }
 
     private static function clear_cache(): void {
-        foreach ( [ Nova_Bridge_Suite_Posting_Settings::OPTION, Nova_Bridge_Suite_Posting_Delivery::BOOTSTRAP_OPTION, Nova_Bridge_Suite_Posting_Delivery::LAST_RUN_OPTION, 'alloptions', 'notoptions' ] as $key ) { wp_cache_delete( $key, 'options' ); }
+        // Connection state is stored with autoload disabled. Leave the site's shared autoload cache intact.
+        foreach ( [ Nova_Bridge_Suite_Posting_Settings::OPTION, Nova_Bridge_Suite_Posting_Delivery::BOOTSTRAP_OPTION, Nova_Bridge_Suite_Posting_Delivery::LAST_RUN_OPTION, 'notoptions' ] as $key ) { wp_cache_delete( $key, 'options' ); }
     }
 
     public static function changed( array $old, array $next ): bool {
-        return ! empty( $old['site_id'] ) && ( ( $old['base_url'] ?? '' ) !== ( $next['base_url'] ?? '' ) || $old['site_id'] !== ( $next['site_id'] ?? '' ) );
+        return ! empty( $old['site_id'] ) && Nova_WordPress_Environment::identity( $old ) !== Nova_WordPress_Environment::identity( $next );
+    }
+
+    /** Persist only the verified public identity before a deactivation or secret rotation drops the old marker. */
+    public static function remember_managed_destination(): void {
+        if ( ! self::$depth || self::$saving ) { return; }
+        $old = get_option( Nova_Bridge_Suite_Posting_Settings::OPTION, [] );
+        if ( ! is_array( $old ) || isset( $old['managed_destination'] ) ) { return; }
+        $connection = Nova_Bridge_Suite_Posting_Settings::effective_connection( $old );
+        if ( empty( $connection['enabled'] ) || ! Nova_Bridge_Suite_Posting_Settings::matches_legacy_runner( $connection ) ) { return; }
+        self::record_destination( $old, $connection );
+    }
+
+    private static function record_destination( array $old, array $connection ): bool {
+        // Keep stale dashboard fields untouched until a human saves the managed connection.
+        $old['managed_destination'] = [ 'base_url' => $connection['base_url'], 'site_id' => $connection['site_id'] ];
+        self::$saving = true;
+        try { return update_option( Nova_Bridge_Suite_Posting_Settings::OPTION, $old, false ); }
+        finally { self::$saving = false; }
+    }
+
+    /** A completed discovery records both public identifiers independently of credentials and bylines. */
+    private static function completed_discovery( array $target ) {
+        $last = get_option( Nova_Bridge_Suite_Posting_Delivery::LAST_RUN_OPTION, [] );
+        $site = $target['site_id'];
+        if ( ! $site || $site !== ( $last['site_id'] ?? null ) ) { return false; }
+        $schema = get_option( Nova_Bridge_Suite_Posting_Delivery::SCHEMA_OPTION, 0 );
+        if ( Nova_Bridge_Suite_Posting_Delivery::SCHEMA_VERSION !== (int) $schema && Nova_Bridge_Suite_Option_Journal::MODE !== $schema ) { return false; }
+        $store = new Nova_Bridge_Suite_Posting_Jobs();
+        $lock = 'discovery:' . $site;
+        $locked = $store->lock( $lock );
+        if ( is_wp_error( $locked ) ) { return $locked; }
+        try { $state = $store->discovery_state( $site ); }
+        finally { $store->unlock( $lock ); }
+        if ( is_wp_error( $state ) ) { return $state; }
+        if ( ! is_int( $state['last_completed'] ?? null ) || $state['last_completed'] < 1 ) { return false; }
+        foreach ( Nova_Bridge_Suite_Posting_Settings::legacy_origins( $target['base_url'] ) as $origin ) {
+            if ( hash( 'sha256', wp_json_encode( [ $site, $origin ] ) ) === ( $state['origin_key'] ?? null ) ) { return true; }
+        }
+        return false;
+    }
+
+    /** Called under the same authoring, switching and connection locks as a normal save. */
+    private static function recover_destination( array $old, array $previous, $confirmation ) {
+        $expected = Nova_Bridge_Suite_Posting_Settings::recovery_confirmation( $previous );
+        if ( ! current_user_can( 'manage_options' ) || null === $expected || $confirmation !== $expected ) {
+            return new WP_Error( 'nova_posting_recovery_changed', 'Reload the connection details and verify the current service and site before trying again.' );
+        }
+        $target = $previous['pending_destination'];
+        $connection = Nova_Bridge_Suite_Posting_Settings::effective_connection( $old + [ 'managed_destination' => $target ] );
+        $secret = $connection['webhook_secret'];
+        if ( empty( $connection['enabled'] ) || strlen( $secret ) > 4096 || preg_match( '/[\x00-\x20\x7f]/', $secret ) ) {
+            return new WP_Error( 'nova_posting_recovery_config', 'Restore the full managed connection and its original execution account before verifying the destination.' );
+        }
+        $verified = self::completed_discovery( $target );
+        if ( is_wp_error( $verified ) ) { return $verified; }
+        if ( ! $verified || Nova_Bridge_Suite_Posting_Settings::matches_legacy_runner( $old ) ) {
+            return new WP_Error( 'nova_posting_recovery_unverified', 'The delivery history could not confirm this destination. Restore the last working configuration or its matching backup. Pending deliveries are unchanged.' );
+        }
+        if ( ! self::record_destination( $old, $connection ) ) {
+            return new WP_Error( 'nova_posting_recovery_storage', 'The verified destination could not be saved. Check WordPress storage and try again.' );
+        }
+        Nova_Bridge_Suite_Posting_Delivery::initialize();
+        add_settings_error( Nova_Bridge_Suite_Posting_Settings::OPTION, 'nova_posting_recovered', 'Verified the existing connection. The queue, layouts and publishing accounts have been retained.', 'success' );
+        return true;
     }
 
     /** Prevent programmatic settings writes from bypassing the guarded form workflow. */
     public static function protect_update( $next, $old ) {
+        if ( ! self::$saving && ( ! empty( $old['dedicated_actor'] ) || ! empty( $next['dedicated_actor'] )
+            || ! empty( $old['dashboard_actor'] ) || ! empty( $next['dashboard_actor'] ) ) ) {
+            foreach ( [ 'actor_user_id', 'dedicated_actor', 'dashboard_actor' ] as $key ) {
+                if ( ( $old[$key] ?? null ) !== ( $next[$key] ?? null ) ) {
+                    if ( function_exists( 'add_settings_error' ) ) {
+                        add_settings_error( Nova_Bridge_Suite_Posting_Settings::OPTION, 'nova_posting_account_form', 'Use Save NOVA connection to change the execution account.' );
+                    }
+                    return $old;
+                }
+            }
+        }
         if ( ! self::$saving && is_array( $old ) && is_array( $next ) && self::changed( $old, $next ) ) {
             add_settings_error( Nova_Bridge_Suite_Posting_Settings::OPTION, 'nova_posting_switch_form', 'Use Save NOVA connection to confirm an environment switch.' );
             return $old;
         }
         if ( ! self::$saving && is_array( $old ) && is_array( $next ) ) {
-            foreach ( [ 'layout_legacy_environment', 'history_archived' ] as $key ) {
+            foreach ( [ 'layout_legacy_environment', 'history_archived', 'managed_destination' ] as $key ) {
                 if ( array_key_exists( $key, $old ) ) { $next[$key] = $old[$key]; }
             }
         }
@@ -135,6 +211,9 @@ final class Nova_Bridge_Suite_Posting_Connection {
             global $wpdb;
             $old = get_option( Nova_Bridge_Suite_Posting_Settings::OPTION, [] );
             $previous = Nova_Bridge_Suite_Posting_Settings::connection();
+            if ( array_key_exists( 'recover_managed_destination', $input ) ) {
+                return self::recover_destination( is_array( $old ) ? $old : [], $previous, $input['recover_managed_destination'] );
+            }
             $errors_before = function_exists( 'get_settings_errors' ) ? count( get_settings_errors( Nova_Bridge_Suite_Posting_Settings::OPTION ) ) : 0;
             $next = Nova_Bridge_Suite_Posting_Settings::sanitize( $input );
             if ( $next === $old ) {
@@ -143,6 +222,17 @@ final class Nova_Bridge_Suite_Posting_Connection {
             }
             $effective = Nova_Bridge_Suite_Posting_Settings::effective_connection( $next );
             $switch = self::changed( $previous, $effective );
+            if ( $switch && ! empty( $previous['pending_destination'] ) && empty( $previous['managed_destination'] ) ) {
+                $verified = self::completed_discovery( $effective );
+                if ( is_wp_error( $verified ) ) { return $verified; }
+                if ( $verified ) { return new WP_Error( 'nova_posting_already_active', 'The delivery journal already lists this destination. Verify the existing connection before switching. No work was cancelled.' ); }
+                $last = get_option( Nova_Bridge_Suite_Posting_Delivery::LAST_RUN_OPTION, [] );
+                if ( ! empty( $last['site_id'] ) && ! Nova_Bridge_Suite_Posting_Settings::matches_legacy_runner( $old ) ) {
+                    $source = self::completed_discovery( $previous );
+                    if ( is_wp_error( $source ) ) { return $source; }
+                    if ( ! $source ) { return new WP_Error( 'nova_posting_unknown_source', 'The last delivery run could not confirm the saved service and site. Restore the original deployment and verify its destination before switching.' ); }
+                }
+            }
             if ( $switch && ! Nova_Bridge_Suite_Posting_Delivery::ensure_schema() ) { return new WP_Error( 'nova_posting_storage', 'Delivery storage is unavailable. The connection was not changed.' ); }
             if ( $switch ) {
                 // An already-running request from the previous plugin release has no connection lock.

@@ -21,7 +21,7 @@ try {
     $knowledge = array_replace( $blog, [ 'route' => '/knowledge/', 'id' => 'knowledge' ] );
     expect_manifest( [ 'informative:/blog/', 'knowledge' ] === array_keys( read_fixture( [ $blog, $knowledge ] ) ), 'Multiple destinations have independent identities.' );
     $delivery = [ 'url' => '/ordinary/', 'publication_status' => 'publish' ];
-    expect_manifest( 'draft' === Nova_Bridge_Suite_Publication_Policy::publication( $delivery, 'publish', 'draft' ), 'HALO protects existing drafts by default.' );
+    expect_manifest( 'unsupported' === Nova_Bridge_Suite_Publication_Policy::publication( $delivery, 'publish', 'draft' ), 'HALO refuses an explicit request to publish a protected draft instead of misreporting success.' );
     expect_manifest( 'draft' === Nova_Bridge_Suite_Publication_Policy::publication( [], 'publish', 'draft' ), 'A configured publish intent also respects existing drafts.' );
     expect_manifest( 'publish' === Nova_Bridge_Suite_Publication_Policy::publication( $delivery, 'publish' ), 'New posts can still publish.' );
     expect_manifest( 'unsupported' === Nova_Bridge_Suite_Publication_Policy::publication( [ 'publication_status' => null ], 'publish', 'draft' ), 'Malformed intent is still refused.' );

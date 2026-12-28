@@ -1,5 +1,5 @@
 === NOVA WordPress Plugin ===
-Stable tag: 1.16.0
+Stable tag: 1.17.0
 Requires at least: 6.9
 Requires PHP: 8.0
 License: Proprietary
@@ -9,7 +9,28 @@ Map existing layouts and publish NOVA deliveries to WordPress. Includes optional
 == Installation ==
 Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge Suite before activating the new plugin. Open Settings > NOVA Settings to configure layouts, the connection and optional modules.
 
+== Upgrading to 1.17.0 ==
+
+For unattended delivery, keep WP-Cron running. If traffic is low or DISABLE_WP_CRON is enabled, schedule a recurring job such as wp cron event run --due-now for this site. Ordinary page views no longer run NOVA delivery checks directly. Without scheduled events, unfinished batches can stall when HTTPS continuations fail.
+
 == Changelog ==
+
+= 1.17.0 =
+* Select a dedicated writer without publishing rights for drafts. WordPress checks each delivery and rejects unauthorized live updates, including draft requests targeting published pages.
+* Automated WooCommerce product category delivery can use the registered taxonomy permissions without settings access. Manual administration remains restricted.
+* Choose a dedicated writer under Advanced in Connection details, independently of the posting author. Site configuration can lock this choice. Existing connections keep their default behavior.
+* Use the status requested by NOVA with any execution account. Mapping defaults apply to deliveries without a status. Local Elementor rules still create a draft for a new unmapped article unless an administrator enables first-delivery publishing for that profile and NOVA requests publication.
+* Authorized draft deliveries update already published native pages in place and keep them public. Shared translations and categories without a separate draft reject draft requests.
+* Manage credentials and image sources through site configuration. View both delivery URLs on the settings page.
+* Prevent duplicate signed notifications from starting redundant work. Report failed continuation attempts and keep scheduled recovery.
+* Completed work no longer counts against the delivery queue limit. Recovery records stay available.
+* Keep existing Page routes available when enabling Blog or Service. New Blog setups use the blog base. Preserve existing implicit Blog routes.
+* On new installations, only the enabled WooCommerce module requests category REST access. Upgrades keep previous category routes unless configured otherwise.
+* Skip localized settings during content writes and recover from interrupted shutdown batches.
+* Clean up delivery scheduling and rewrite caches on deactivation. Keep existing content, mappings and recovery history. Resolve PHP 8.4 notices in the Blog module.
+* Restrict secondary decoding of stored layout data. Update from the current repository and verify new release packages.
+* Install from a version tag with Composer and keep the existing WordPress plugin directory.
+* Ordinary page visits no longer start delivery checks or synchronize NOVA Blog and Service templates. Connection saves, administrator requests, scheduled tasks, WP-CLI and incoming deliveries still support background processing.
 
 = 1.16.0 =
 * New media imports use available image labels for descriptive filenames and titles, including mapped alt text on older deliveries. Attachment slugs stay separate from page titles.

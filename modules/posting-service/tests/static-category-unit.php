@@ -6,7 +6,7 @@ require dirname( __DIR__ ) . '/includes/class-nova-bridge-suite-static-recipe-ad
 require dirname( __DIR__ ) . '/includes/class-nova-bridge-suite-static-term-writer.php';
 require dirname( __DIR__, 2 ) . '/api-mapping-context/includes/class-nova-bridge-suite-recipe-engine.php';
 $checks = 0; $options = []; $terms = []; $term_meta = []; $hooks = []; $insertions = 0; $crash_insert = false; $crash_write = false; $partial_write = false; $permissions = true;
-function current_user_can( ...$args ) { return $GLOBALS['permissions']; }
+function current_user_can( ...$args ) { return $GLOBALS['permissions'] && ! in_array( $args[0], $GLOBALS['missing_caps'] ?? [], true ); }
 function home_url( $path = '' ) { return 'https://native.fixture.invalid' . $path; }
 function get_option( $key, $fallback = false ) { return $GLOBALS['options'][$key] ?? $fallback; }
 function add_option( $key, $value, ...$args ) { if ( isset( $GLOBALS['options'][$key] ) ) { return false; } $GLOBALS['options'][$key] = $value; return true; }
@@ -86,6 +86,13 @@ $plan = $result['payload']['plan']; $again = Nova_Bridge_Suite_Static_Term_Write
 foreach ( [ 'client_id', 'domain_id', 'site_id', 'page_type_frontend' ] as $field ) { [ $f, $store, $server, $worker ] = static_fixture(); $snapshot = $f['snapshot']; $snapshot[$field] = '999'; delivery_check( is_wp_error( Nova_Bridge_Suite_Static_Recipe_Adapter::configuration_for_snapshot( $snapshot, $f['job']['site_id'] ) ), 'Frozen scope rejects changed ' . $field ); }
 foreach ( [ 'crash_insert', 'partial_write', 'crash_write' ] as $failure ) { [ $f, $store, $server, $worker ] = static_fixture(); $GLOBALS[$failure] = true; $result = $worker->process( $f['job'] ); $GLOBALS[$failure] = false; $before = $insertions; $result = $worker->process( delivery_resume( $result ) ); delivery_check( $insertions === $before && $insertions === 1, 'Recovery never inserts again after ' . $failure ); if ( 'crash_write' === $failure ) { delivery_check( $result['state'] === 'complete', 'Read-only recovery verifies a fully saved category after process loss.' ); } else { delivery_check( $result['state'] === 'blocked' && count( $server->posts ) === 1, 'An uncertain or partial native save emits no false failure/success event.' ); } }
 [ $f, $store, $server, $worker ] = static_fixture(); $server->lose = 'publication_succeeded'; $result = $worker->process( $f['job'] ); $bytes = $result['payload']['event_bytes']; $result = $worker->process( delivery_resume( $result ) ); delivery_check( $result['state'] === 'complete' && $insertions === 1 && count( array_filter( $server->posts, static function ( $entry ) use ( $bytes ) { return $entry === $bytes; } ) ) === 2, 'Lost success acknowledgments replay exact durable bytes without another native mutation.' );
+foreach ( [ null, 'manage_categories', 'edit_categories' ] as $missing ) {
+    [ $f, $store, $server, $worker ] = static_fixture();
+    $missing_caps = [ 'manage_options', $missing ];
+    $result = $worker->process( $f['job'] );
+    delivery_check( ( $missing ? 0 : 1 ) === $insertions && ( $missing ? 'publication_failed' : 'publication_succeeded' ) === json_decode( $server->posts[1], true )['kind'], 'Product category delivery requires both registered taxonomy permissions without settings access.' );
+    $missing_caps = [];
+}
 [ $f, $store, $server, $worker ] = static_fixture(); $permissions = false; $result = $worker->process( $f['job'] ); delivery_check( $insertions === 0 && $result['state'] === 'complete', 'Revoked actor permissions reject before a native write.' );
 [ $f, $store, $server, $worker ] = static_fixture(); $store->fail_phase = 'applying'; $result = $worker->process( $f['job'] ); delivery_check( is_wp_error( $result ) && $store->saved['phase'] === 'planned' && $insertions === 0, 'A prepared plan is retained before the native boundary.' ); $store->fail_phase = ''; $permissions = false; $result = $worker->process( delivery_resume( $store->saved ) ); delivery_check( $insertions === 0 && $result['state'] === 'complete', 'Revoking permissions after planning still prevents native insertion on resume.' );
 [ $f, $store, $server, $worker ] = static_fixture(); $snapshot = $f['snapshot']; $snapshot['content']['bottom_content'] = null; $profile = Nova_Bridge_Suite_Static_Recipe_Adapter::configuration_for_snapshot( $snapshot, $f['job']['site_id'] ); $context = $f['context'] + [ 'operation' => 'create', 'desired_status' => 'publish' ]; delivery_check( is_wp_error( Nova_Bridge_Suite_Static_Term_Writer::plan( $snapshot, $profile, $context ) ) && $insertions === 0, 'Missing required bottom content rejects before insertion.' );
@@ -102,14 +109,24 @@ $db = new Static_Query_DB(); $journal = new Nova_Bridge_Suite_Posting_Jobs( $db 
 $result = $worker->process( $f['job'] ); $GLOBALS['fixture_missing_bottom'] = false;
 delivery_check( $result['state'] === 'complete' && $insertions === 1 && ! isset( $result['payload']['plan']['payload']['content_below_products'] ), 'A compiled payload with an omitted missing field creates exactly one category.' );
 delivery_check( json_decode( $server->posts[1], true )['kind'] === 'publication_succeeded' && get_term( $result['target_id'] )->description === '<p>Separate top.</p>', 'Available fields are verified and publication succeeds despite the omitted field.' );
-foreach ( [ 'informative', 'service', 'category' ] as $kind ) {
-    [ $f, $store, $server, $worker ] = static_fixture( false, false, 'lorem-ipsum-demo-' . $kind, 'draft' );
-    $store->fail_phase = 'applying';
-    delivery_check( is_wp_error( $worker->process( $f['job'] ) ) && $store->saved['phase'] === 'planned' && $insertions === 0, 'A category test URL retains its plan before writing.' );
-    $store->fail_phase = '';
-    $result = $worker->process( delivery_resume( $store->saved ) );
-    delivery_check( $result['state'] === 'complete' && $insertions === 1 && $result['payload']['context']['desired_status'] === 'publish', 'A resumed native category test delivery publishes normally: ' . $kind );
-    delivery_check( json_decode( $server->posts[1], true )['kind'] === 'publication_succeeded', 'A category test URL receives a successful publication receipt.' );
+foreach ( [ 'static-test', 'lorem-ipsum-demo-informative', 'lorem-ipsum-demo-service', 'lorem-ipsum-demo-category' ] as $slug ) {
+    [ $f, $store, $server, $worker ] = static_fixture( false, false, $slug, 'draft' );
+    $result = $worker->process( $f['job'] );
+    $events = array_map( static function ( $bytes ) { return json_decode( $bytes, true ); }, $server->posts );
+    delivery_check( 'complete' === $result['state'] && [ 'received_complete', 'publication_failed' ] === array_column( $events, 'kind' )
+        && 'publication_policy_unavailable' === $events[1]['reason'], 'A category cannot accept a draft delivery: ' . $slug );
+    delivery_check( ! $insertions && ! $terms && ! $term_meta && ! in_array( 'applying', array_column( $store->history, 'phase' ), true )
+        && true === $result['payload']['native_absence_proof']['no_native_commit'], 'A refused category draft never crosses the write boundary.' );
+
+    foreach ( [ 'publish', null ] as $publication ) {
+        [ $f, $store, $server, $worker ] = static_fixture( false, false, $slug, $publication );
+        $store->fail_phase = 'applying';
+        delivery_check( is_wp_error( $worker->process( $f['job'] ) ) && $store->saved['phase'] === 'planned' && $insertions === 0, 'A category retains its plan before writing.' );
+        $store->fail_phase = '';
+        $result = $worker->process( delivery_resume( $store->saved ) );
+        delivery_check( $result['state'] === 'complete' && $insertions === 1 && $result['payload']['context']['desired_status'] === 'publish', 'A resumed explicit publish or legacy category delivery publishes normally: ' . $slug );
+        delivery_check( json_decode( $server->posts[1], true )['kind'] === 'publication_succeeded', 'A category receives a successful publication receipt.' );
+    }
 }
 
 echo 'PASS ' . $checks . " static category compatibility checks.\n";

@@ -59,6 +59,29 @@ final class Nova_Bridge_Suite_Media_Importer {
         return [ $name, $data ];
     }
 
+    /** Sites can restrict new downloads to exact HTTPS hosts or host/directory/ entries. */
+    private static function source_allowed( string $url ): bool {
+        if ( defined( 'NOVA_MEDIA_ALLOWED_HOSTS' ) ) {
+            $allowed = NOVA_MEDIA_ALLOWED_HOSTS;
+        } else {
+            $allowed = apply_filters( 'nova_media_allowed_hosts', null );
+            if ( null === $allowed ) { return true; }
+        }
+        if ( ! is_array( $allowed ) || array_values( $allowed ) !== $allowed ) { return false; }
+        if ( str_contains( $url, '\\' ) || preg_match( '/[\x00-\x20\x7f]/', $url )
+            || ! preg_match( '~^https://([a-z0-9.-]+)(?::443)?(/[^?#]*)?(?:\?[^#]*)?$~iD', $url, $parts ) ) { return false; }
+        $host = strtolower( $parts[1] );
+        if ( in_array( $host, $allowed, true ) ) { return true; }
+
+        // Shared hosts need a literal directory boundary. Reject ambiguous paths before WordPress resolves the host.
+        $path = $parts[2] ?? '';
+        if ( ! preg_match( '#^/[a-zA-Z0-9._~/-]+$#D', $path ) || preg_match( '#/(?:\.{1,2})?(?:/|$)#D', $path ) ) { return false; }
+        foreach ( $allowed as $prefix ) {
+            if ( is_string( $prefix ) && str_ends_with( $prefix, '/' ) && str_starts_with( $host . $path, $prefix ) ) { return true; }
+        }
+        return false;
+    }
+
     /** Returns the retained attachment, or zero for a known optional-media failure. */
     public static function resolve( string $op, string $url, int $post_id, ?string $alt = null, array $metadata = [] ): int {
         $image = self::metadata( $url, $metadata );
@@ -76,7 +99,9 @@ final class Nova_Bridge_Suite_Media_Importer {
         if ( null !== $record && ( ! is_array( $record ) || 'preparing' !== ( $record['state'] ?? '' ) ) ) { throw new RuntimeException( 'Invalid media journal.' ); }
         $id = self::existing( $marker, 0, $post_id );
         if ( ! $id ) {
-            if ( ! current_user_can( 'upload_files' ) || ! wp_http_validate_url( $url ) || ! preg_match( '#^https?://#i', $url ) ) { return self::skip( $key, $op, 'invalid_or_forbidden' ); }
+            if ( ! current_user_can( 'upload_files' ) ) { return self::skip( $key, $op, 'invalid_or_forbidden' ); }
+            if ( ! self::source_allowed( $url ) ) { return self::skip( $key, $op, 'source_policy' ); }
+            if ( ! wp_http_validate_url( $url ) || ! preg_match( '#^https?://#i', $url ) ) { return self::skip( $key, $op, 'invalid_or_forbidden' ); }
             if ( ! self::save( $key, [ 'state' => 'preparing' ] ) ) { throw new RuntimeException( 'Cannot retain media progress.' ); }
             if ( ! function_exists( 'wp_tempnam' ) ) { require_once ABSPATH . 'wp-admin/includes/file.php'; }
             if ( ! function_exists( 'media_handle_sideload' ) ) { require_once ABSPATH . 'wp-admin/includes/media.php'; }

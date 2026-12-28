@@ -54,7 +54,7 @@ final class Nova_WordPress_Environment_Copy {
     public static function apply( array $plan, array $target ): void {
         foreach ( $plan['stores'] as $legacy => $value ) {
             $name = Nova_WordPress_Environment::key( $legacy, $target );
-            wp_cache_delete( $name, 'options' ); wp_cache_delete( 'alloptions', 'options' ); wp_cache_delete( 'notoptions', 'options' );
+            wp_cache_delete( $name, 'options' ); wp_cache_delete( 'notoptions', 'options' );
             $saved = null === get_option( $name, null ) ? add_option( $name, $value, '', false ) : update_option( $name, $value, false );
             wp_cache_delete( $name, 'options' );
             if ( ! $saved || get_option( $name, null ) !== $value ) { throw new RuntimeException( 'copy_storage' ); }

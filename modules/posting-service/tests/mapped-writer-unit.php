@@ -25,6 +25,14 @@ function bind_heading( array &$fixture, string $path, array $live ): void {
     nova_writer_fixture_refresh( $fixture );
 }
 $fixture = nova_writer_fixture(); $plan = plan_fixture( $fixture );
+$live = $fixture;
+$live['snapshot']['post']['post_status'] = 'publish';
+$live['content']['publication_status'] = 'draft';
+check( 'publish' === plan_fixture( $live )['desired_status'], 'A draft delivery updates an already published mapped page in place.' );
+$live['content']['publication_status'] = 'publish';
+$live['configuration']['local']['routing']['publication'] = 'draft';
+nova_writer_fixture_refresh( $live );
+check( 'publish' === plan_fixture( $live )['desired_status'], 'A fixed mapping follows explicit publication instead of the local draft default.' );
 $test_fixture = nova_writer_fixture();
 $test_fixture['content']['url'] = home_url( '/lorem-ipsum-demo-service/' );
 $test_fixture['configuration']['local']['routing']['publication'] = 'publish';

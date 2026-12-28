@@ -152,9 +152,10 @@
             node.appendChild( navigation );
         } );
         var deliveryDetails = el( 'details', 'ncr-delivery' );
-        deliveryDetails.append( el( 'summary', '', 'Optional: use these rules for future NOVA deliveries' ), el( 'p', '', 'This separate preference uses main article HTML only for new, unmapped deliveries on the connected site. First deliveries create drafts; later versions preserve publication status. Existing template mappings continue through their own route.' ), el( 'p', 'ncr-hint', 'Supports pages and simple post-name URLs in the matching site language. Structured FAQ/group input can be tried locally; this preference does not add structured FAQ data to delivered article HTML.' ) );
+        deliveryDetails.append( el( 'summary', '', 'Optional: use these rules for future NOVA deliveries' ), el( 'p', '', 'This preference uses main article HTML for unmapped deliveries. New articles start as drafts unless you enable first-delivery publication below. Later publish requests can publish a draft. Authorized updates to published pages stay live. Older deliveries without a status create drafts or keep the existing status. Existing template mappings use their own route.' ), el( 'p', 'ncr-hint', 'Supports pages and simple post-name URLs in the matching site language. Structured FAQ/group input can be tried locally. This preference does not add structured FAQ data to delivered article HTML.' ) );
         if ( config.connectionUrl ) { deliveryDetails.appendChild( link( 'Open NOVA connection settings', config.connectionUrl, 'ncr-connection-link' ) ); }
         var deliveryCheck = el( 'input' ); deliveryCheck.type = 'checkbox'; field( deliveryDetails, 'Use these saved rules for new, unmapped deliveries', deliveryCheck );
+        var publishFirst = el( 'input' ); publishFirst.type = 'checkbox'; field( deliveryDetails, 'Allow NOVA to publish a new unmapped article on its first delivery', publishFirst );
         var siteText = el( 'p', 'ncr-hint' ), bindButton = button( 'Save delivery preference', saveBinding ); deliveryDetails.append( siteText, bindButton ); host.appendChild( deliveryDetails );
 
         function note( text, error ) { notice.textContent = text; notice.className = 'ncr-notice' + ( error ? ' ncr-error' : '' ); }
@@ -184,7 +185,7 @@
             anotherButton.disabled = busy || ! verifiedDraft || dirty; anotherButton.hidden = ! verifiedDraft; guidedButton.disabled = busy; workspaceButton.disabled = busy || ! profile || dirty || ! profile.revision;
             finishButton.disabled = busy || ! profile || dirty || ! profile.revision || ( guided && ! previewReady ); finishButton.hidden = ! guided;
             bindButton.disabled = busy || ! siteId || ! profile || ( deliveryCheck.checked && ( dirty || ! profile.revision || [ 'page', 'post' ].indexOf( profile.post_type ) < 0 ) );
-            profileSelect.disabled = busy; deliveryCheck.disabled = busy || ! siteId || ! profile; articleButton.disabled = busy || ! profile; faqButton.disabled = busy || ! profile;
+            profileSelect.disabled = busy; deliveryCheck.disabled = busy || ! siteId || ! profile; publishFirst.disabled = deliveryCheck.disabled || ! deliveryCheck.checked; articleButton.disabled = busy || ! profile; faqButton.disabled = busy || ! profile;
             stepButtons.forEach( function ( node, index ) { node.disabled = ! canGuideStep( index + 1 ); } );
             nextButtons.forEach( function ( node, index ) { node.disabled = ! canGuideStep( index + 2 ); } );
             previewButton.className = 'button' + ( ! guided || ! previewReady ? ' button-primary' : '' );
@@ -200,6 +201,7 @@
         function setBusy( value ) { busy = value; var controls = host.querySelectorAll ? Array.from( host.querySelectorAll( 'input,select,textarea' ) ) : host.all().filter( function ( node ) { return [ 'input', 'select', 'textarea' ].indexOf( node.tag ) >= 0; } ); controls.forEach( function ( node ) { node.disabled = busy; } ); state(); }
         function refreshDeliveryPreference() {
             deliveryCheck.checked = !! ( binding && profile && binding.profile_id === profile.id && binding.profile_revision === profile.revision );
+            publishFirst.checked = deliveryCheck.checked && binding.publish_first === true;
             var selected = binding && profiles.find( function ( item ) { return item.id === binding.profile_id; } );
             siteText.textContent = ! siteId ? 'A NOVA connection is needed only for automatic deliveries. Saving rules, trying content and creating local drafts work independently.' : 'Connected site: ' + siteId + '. ' + ( binding ? 'Currently uses ' + ( selected && selected.label || 'saved layout rules' ) + ' revision ' + binding.profile_revision + '. Saving edits does not replace this selected revision.' : 'Automatic use of local rules is off.' ) + ( profile && [ 'page', 'post' ].indexOf( profile.post_type ) < 0 ? ' This custom post type can create local drafts; it cannot be selected for fetched deliveries.' : '' );
         }
@@ -313,7 +315,7 @@
         async function saveBinding() {
             if ( busy || ! profile ) { note( 'Choose saved layout rules before changing a delivery preference.', true ); return; }
             setBusy( true ); note( 'Saving the local delivery preference…' );
-            try { await request( config, '/binding', { site_id: siteId, enabled: deliveryCheck.checked, profile_id: profile.id, profile_revision: profile.revision } ); binding = deliveryCheck.checked ? { site_id: siteId, profile_id: profile.id, profile_revision: profile.revision } : null; refreshDeliveryPreference(); note( deliveryCheck.checked ? 'Saved rules selected for new, unmapped deliveries from this site. The NOVA connection is not activated by this preference.' : 'Automatic use of these layout rules is off.' ); }
+            try { await request( config, '/binding', { site_id: siteId, enabled: deliveryCheck.checked, profile_id: profile.id, profile_revision: profile.revision, publish_first: deliveryCheck.checked && publishFirst.checked } ); binding = deliveryCheck.checked ? { site_id: siteId, profile_id: profile.id, profile_revision: profile.revision, publish_first: deliveryCheck.checked && publishFirst.checked } : null; refreshDeliveryPreference(); note( deliveryCheck.checked ? 'Saved rules selected for new, unmapped deliveries from this site. The NOVA connection is not activated by this preference.' : 'Automatic use of these layout rules is off.' ); }
             catch ( error ) { note( error.message, true ); }
             finally { setBusy( false ); }
         }

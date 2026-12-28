@@ -89,8 +89,9 @@ test('creation review offers explicit draft or publish while a retired operation
  const originalFetch=global.fetch;let view;
  try{
   view=await editorFixture();view.button('Use this reference').click();view.button('Review setup').click();
-  let operation=view.control('Intended operation');assert.equal(operation.value,'create');assert.deepEqual(operation.children.map(item=>item.value),['create','update']);assert.deepEqual(view.control('Publication policy').children.map(item=>item.value),['publish','draft']);
-  operation.value='update';operation.events.change();assert.equal(view.controller.getDraft().routing.operation,'update');assert(view.control('Publication policy').children.some(item=>item.value==='preserve'));
+  const fallback='Default when NOVA sends no publication status';
+  let operation=view.control('Intended operation');assert.equal(operation.value,'create');assert.deepEqual(operation.children.map(item=>item.value),['create','update']);assert.deepEqual(view.control(fallback).children.map(item=>item.value),['publish','draft']);
+  operation.value='update';operation.events.change();assert.equal(view.controller.getDraft().routing.operation,'update');assert(view.control(fallback).children.some(item=>item.value==='preserve'));
   view.controller.destroy();const old={...drafts.initialDraft(layout),revision:'old',routing:{operation:'clone',locale:'',publication:'preserve'}};view=await editorFixture(old,{view:'workspace'});assert(view.control('Intended operation').children.some(item=>item.value==='clone' && item.disabled && /retired/i.test(item.textContent)));assert.equal(view.controller.getDraft().routing.operation,'clone');
  }finally{view?.controller.destroy();global.fetch=originalFetch;}
 });

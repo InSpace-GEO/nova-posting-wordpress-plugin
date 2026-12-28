@@ -39,7 +39,7 @@ function wp_verify_nonce( $nonce, $action ) { return 'valid' === $nonce && in_ar
 function wp_salt( $scheme ) { return 'term-unit-' . $scheme; }
 function wp_json_encode( $value, $flags = 0 ) { return json_encode( $value, $flags ); }
 function get_option( $key, $default = false ) { return $GLOBALS['options'][$key] ?? $default; }
-function get_taxonomy( $taxonomy ) { return 'product_cat' === $taxonomy ? (object) [ 'name' => $taxonomy, 'public' => true, 'publicly_queryable' => true, 'show_ui' => true ] : null; }
+function get_taxonomy( $taxonomy ) { return 'product_cat' === $taxonomy ? (object) [ 'name' => $taxonomy, 'cap' => (object) [ 'manage_terms' => 'manage_product_terms', 'edit_terms' => 'edit_product_terms' ], 'public' => true, 'publicly_queryable' => true, 'show_ui' => true ] : null; }
 function get_term( $id, $taxonomy = '' ) { $term = $GLOBALS['terms'][$id] ?? null; return $term && ( '' === $taxonomy || $term->taxonomy === $taxonomy ) ? $term : null; }
 function get_registered_meta_keys( $type, $subtype = '' ) { return $GLOBALS['registered'][$type . ':' . $subtype] ?? []; }
 function register_term_meta( $taxonomy, $key, $args ) { $GLOBALS['registered']['term:' . $taxonomy][$key] = $args + [ 'single' => false, 'type' => 'string', 'show_in_rest' => false, 'description' => '' ]; }
@@ -240,4 +240,18 @@ $before_writes = $writes;
 rejected( Content::apply( 'product_cat', 31, [ 'name' => 'Blocked category' ] ), 409, 'A refused WPML context switch reached native setters.' );
 check( $writes === $before_writes, 'A refused native language switch wrote category fields.' );
 $refuse_language_switch = false;
+$denied = [ 'manage_options:' ];
+rejected( Content::read( 'product_cat', 31 ), 403, 'The manual transport must still require administrator permissions.' );
+Nova_Bridge_Suite_Recipe_Term_Fields::for_delivery( static function () use ( $request, &$denied ) {
+    rejected( Content::can_access( $request ), 403, 'Manual REST access must remain restricted during delivery.' );
+    check( ! Nova_Bridge_Suite_Recipe_Term_Fields::can_access_fields( 'product_tag' ), 'The category exception must not cover other taxonomies.' );
+    good( Content::apply( 'product_cat', 31, [ 'name' => 'Restricted update' ] ), 'A taxonomy manager can update a category without managing site settings.' );
+    foreach ( [ 'manage_product_terms:', 'edit_product_terms:', 'edit_term:31' ] as $missing ) {
+        $denied = [ 'manage_options:', $missing ];
+        rejected( Content::read( 'product_cat', 31 ), 403, 'Missing category authorization: ' . $missing );
+    }
+    $denied = [ 'manage_options:', 'edit_term_meta:31:score' ];
+    check( ! Nova_Bridge_Suite_Recipe_Term_Fields::authorize( [ 'key' => 'score', 'transport' => 'meta_all' ], 'product_cat', 31 ), 'A field veto still applies to a category manager.' );
+} );
+rejected( Content::read( 'product_cat', 31 ), 403, 'Delivery permission must expire with the callback.' );
 echo 'PASS ' . $checks . " term content transport checks.\n";

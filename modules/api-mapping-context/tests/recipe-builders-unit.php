@@ -21,6 +21,7 @@ function wp_kses_post( $value ) { return preg_replace( '/<script\b[^>]*>[\s\S]*?
 function wp_strip_all_tags( $value ) { return strip_tags( $value ); }
 function sanitize_key( $value ) { return preg_replace( '/[^a-z0-9_-]/', '', strtolower( $value ) ); }
 function maybe_unserialize( $value ) { return $value; }
+function is_serialized( $value ) { return is_string( $value ) && str_starts_with( $value, 'a:' ); }
 function current_user_can( $capability ) { return ! in_array( $capability, $GLOBALS['recipe_denied'] ?? [], true ); }
 function et_builder_enabled_for_post_type( $type ) { return ! in_array( $type, $GLOBALS['divi_disabled_types'] ?? [], true ); }
 function get_post_type_object( $type ) { return (object) [ 'cap' => (object) [ 'edit_posts' => 'edit_posts', 'create_posts' => 'edit_posts' ] ]; }

@@ -30,7 +30,8 @@ final class Plugin {
 	/**
 	 * Base slug used for rewrite rules.
 	 */
-	private const BASE_SLUG = 'quarantined';
+	private const BASE_SLUG = 'blog';
+	private const LEGACY_BASE_SLUG = 'quarantined';
 
 	/**
 	 * Option that tracks whether rewrite rules are ready.
@@ -635,6 +636,7 @@ final class Plugin {
 	 * @var array|null
 	 */
 	private $cpt_definitions = null;
+	private $blog_name_taken = false;
 
 	/**
 	 * Tracks slug renames during a settings save request.
@@ -698,6 +700,10 @@ final class Plugin {
 			return;
 		}
 
+		// Keep the initial route stable without writing settings on storefront requests.
+		if ( \nova_wordpress_uses_new_module_routes( 'custom_post_types' ) && null === get_option( self::OPTION_CPTS, null ) && null === get_option( self::OPTION_CPT_SLUG, null ) ) {
+			add_option( self::OPTION_CPT_SLUG, self::BASE_SLUG );
+		}
 		self::$instance->migrate_old_cpt_to_new();
 		self::$instance->register_post_type();
 		self::$instance->register_author_rewrites();
@@ -713,8 +719,10 @@ final class Plugin {
 	 * Runs tasks on plugin deactivation.
 	 */
 	public static function deactivate(): void {
-		flush_rewrite_rules();
+		// Flushing here would persist this request's Blog and author registrations.
+		delete_option( 'rewrite_rules' );
 		delete_option( self::REWRITE_READY_OPTION );
+		delete_option( self::OPTION_REWRITE_SIGNATURE );
 	}
 
 	/**
@@ -1098,7 +1106,7 @@ final class Plugin {
 			$args = [
 				'labels'             => $labels,
 				'public'             => true,
-				'has_archive'        => $base_slug,
+				'has_archive'        => \nova_bridge_suite_register_archive_base( $post_type, $base_slug ),
 				'hierarchical'       => true,
 				'publicly_queryable' => true,
 				'show_ui'            => true,
@@ -1129,20 +1137,20 @@ final class Plugin {
 	 * @param string|null $post_type Optional CPT key.
 	 * @return string
 	 */
-	private function get_base_slug( string $post_type = null ): string {
+	private function get_base_slug( ?string $post_type = null ): string {
 		$definition = $post_type ? $this->get_cpt_definition_by_type( $post_type ) : $this->get_primary_cpt_definition();
 
 		if ( ! $definition ) {
-			return self::BASE_SLUG;
+			return $this->default_base_slug();
 		}
 
 		$slug = apply_filters( 'quarantined_cpt/base_slug', $definition['slug'], $post_type, $definition, $this );
 		$slug = sanitize_title_with_dashes( (string) $slug );
 
-		return '' === $slug ? self::BASE_SLUG : $slug;
+		return '' === $slug ? $this->default_base_slug() : $slug;
 	}
 
-	private function get_cpt_singular_name( string $post_type = null ): string {
+	private function get_cpt_singular_name( ?string $post_type = null ): string {
 		$definition = $post_type ? $this->get_cpt_definition_by_type( $post_type, false ) : $this->get_primary_cpt_definition( false );
 		$default    = $this->get_legacy_cpt_definition()['singular'];
 
@@ -1153,7 +1161,7 @@ final class Plugin {
 		return $default;
 	}
 
-	private function get_cpt_plural_name( string $post_type = null ): string {
+	private function get_cpt_plural_name( ?string $post_type = null ): string {
 		$definition = $post_type ? $this->get_cpt_definition_by_type( $post_type, false ) : $this->get_primary_cpt_definition( false );
 		$default    = $this->get_legacy_cpt_definition()['plural'];
 
@@ -1181,6 +1189,17 @@ final class Plugin {
 
 		if ( empty( $definitions ) && ! $has_explicit ) {
 			$definitions = [ $this->get_legacy_cpt_definition() ];
+			// A site may already have its own Blog plugin. Do not register its
+			// type as ours or expose it to metadata handling and profile sync.
+			if ( $respect_toggle && self::CPT === $definitions[0]['type'] && post_type_exists( self::CPT ) && \nova_wordpress_uses_new_module_routes( 'custom_post_types' ) ) {
+				$this->blog_name_taken = true;
+				$definitions = [];
+				add_action( 'admin_notices', static function () {
+					if ( current_user_can( 'manage_options' ) ) {
+						echo '<div class="notice notice-warning"><p>' . esc_html__( 'Another plugin already registers the blog post type. Choose a unique base slug in the NOVA Blog settings.', 'nova-bridge-suite' ) . '</p></div>';
+					}
+				} );
+			}
 		}
 
 		if ( $respect_toggle && ! $this->cpt_registration_enabled() ) {
@@ -1220,7 +1239,7 @@ final class Plugin {
 	private function get_cpt_types( bool $respect_toggle = true ): array {
 		$definitions = $this->get_cpt_definitions( $respect_toggle );
 
-		if ( empty( $definitions ) ) {
+		if ( $this->blog_name_taken || empty( $definitions ) ) {
 			return [];
 		}
 
@@ -1240,12 +1259,18 @@ final class Plugin {
 		return $this->get_base_slug( $post_type );
 	}
 
+	private function default_base_slug(): string {
+		return \nova_wordpress_uses_new_module_routes( 'custom_post_types' ) ? self::BASE_SLUG : self::LEGACY_BASE_SLUG;
+	}
+
 	private function get_legacy_cpt_definition(): array {
-		$default_singular = __( 'Quarantined Page', 'nova-bridge-suite' );
-		$default_plural   = __( 'Quarantined Pages', 'nova-bridge-suite' );
+		$default_slug     = $this->default_base_slug();
+		$slug             = $this->sanitize_slug_option( get_option( self::OPTION_CPT_SLUG, $default_slug ) );
+		$legacy           = self::LEGACY_BASE_SLUG === $default_slug;
+		$default_singular = $legacy ? __( 'Quarantined Page', 'nova-bridge-suite' ) : __( 'Blog Page', 'nova-bridge-suite' );
+		$default_plural   = $legacy ? __( 'Quarantined Pages', 'nova-bridge-suite' ) : __( 'Blog Pages', 'nova-bridge-suite' );
 		$singular         = $this->sanitize_text_option( get_option( self::OPTION_CPT_SINGULAR, $default_singular ) );
 		$plural           = $this->sanitize_text_option( get_option( self::OPTION_CPT_PLURAL, $default_plural ) );
-		$slug             = $this->sanitize_slug_option( get_option( self::OPTION_CPT_SLUG, self::BASE_SLUG ) );
 
 		if ( '' === $singular ) {
 			$singular = $default_singular;
@@ -1258,7 +1283,7 @@ final class Plugin {
 		$rest_base = sanitize_title( $slug );
 
 		if ( '' === $rest_base ) {
-			$rest_base = self::BASE_SLUG;
+			$rest_base = $default_slug;
 		}
 
 		return [
@@ -2105,7 +2130,7 @@ final class Plugin {
 	 * @param string|null $post_type Optional CPT key.
 	 * @return string
 	 */
-	private function get_article_schema_type( string $post_type = null ): string {
+	private function get_article_schema_type( ?string $post_type = null ): string {
 		if ( $post_type ) {
 			$definition = $this->get_cpt_definition_by_type( $post_type, false );
 
@@ -4034,6 +4059,9 @@ final class Plugin {
 	 */
 	private function get_managed_or_default_post_types(): array {
 		$types = $this->get_cpt_types( false );
+		if ( $this->blog_name_taken ) {
+			return [];
+		}
 
 		if ( empty( $types ) ) {
 			$types = [ self::CPT ];
@@ -7755,7 +7783,7 @@ final class Plugin {
 			[
 				'type'              => 'string',
 				'sanitize_callback' => [ $this, 'sanitize_text_option' ],
-				'default'           => __( 'Quarantined Page', 'nova-bridge-suite' ),
+				'default'           => self::LEGACY_BASE_SLUG === $this->default_base_slug() ? __( 'Quarantined Page', 'nova-bridge-suite' ) : __( 'Blog Page', 'nova-bridge-suite' ),
 			]
 		);
 
@@ -7765,7 +7793,7 @@ final class Plugin {
 			[
 				'type'              => 'string',
 				'sanitize_callback' => [ $this, 'sanitize_text_option' ],
-				'default'           => __( 'Quarantined Pages', 'nova-bridge-suite' ),
+				'default'           => self::LEGACY_BASE_SLUG === $this->default_base_slug() ? __( 'Quarantined Pages', 'nova-bridge-suite' ) : __( 'Blog Pages', 'nova-bridge-suite' ),
 			]
 		);
 
@@ -7775,7 +7803,7 @@ final class Plugin {
 			[
 				'type'              => 'string',
 				'sanitize_callback' => [ $this, 'sanitize_slug_option' ],
-				'default'           => self::BASE_SLUG,
+				'default'           => $this->default_base_slug(),
 			]
 		);
 
@@ -9805,7 +9833,10 @@ final class Plugin {
 	 * @return array<string,array<string,string>>
 	 */
 	private function get_saved_cpt_definitions_by_index(): array {
-		$current_definitions = get_option( self::OPTION_CPTS, [] );
+		$current_definitions = get_option( self::OPTION_CPTS, null );
+		if ( null === $current_definitions && ! $this->blog_name_taken ) {
+			return [ $this->get_legacy_cpt_definition() ];
+		}
 
 		if ( ! is_array( $current_definitions ) ) {
 			return [];
@@ -9849,7 +9880,9 @@ final class Plugin {
 			}
 		}
 
-		if ( null === $current_definitions || ! is_array( $current_definitions ) ) {
+		if ( null === $current_definitions && null !== $this->cpt_definitions ) {
+			$slugs = array_column( $this->cpt_definitions, 'slug' );
+		} elseif ( null === $current_definitions || ! is_array( $current_definitions ) ) {
 			$legacy_slug = $this->extract_definition_slug(
 				[
 					'slug' => get_option( self::OPTION_CPT_SLUG, '' ),
@@ -10586,7 +10619,7 @@ final class Plugin {
 	public function sanitize_slug_option( $value ): string {
 		$value = sanitize_title_with_dashes( (string) $value );
 
-		return '' === $value ? self::BASE_SLUG : $value;
+		return '' === $value ? $this->default_base_slug() : $value;
 	}
 
 	public function sanitize_author_base_option( $value ): string {
@@ -11891,7 +11924,7 @@ final class Plugin {
 		return self::$instance->get_toc_read_less_label();
 	}
 
-	public static function publications_label( int $count, \WP_User $author = null ): string {
+	public static function publications_label( int $count, ?\WP_User $author = null ): string {
 		/* translators: %s: number of publications. */
 		$pattern = __( '%s publications', 'nova-bridge-suite' );
 

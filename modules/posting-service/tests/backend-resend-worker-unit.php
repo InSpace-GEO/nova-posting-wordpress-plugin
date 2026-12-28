@@ -3,7 +3,7 @@
 require __DIR__ . '/delivery-unit.php';
 $checks = 0;
 const REPLACEMENT_ATTEMPT = '00000000-0000-4000-8000-000000000099';
-function get_option( $key, $default = false ) { return 'home' === $key ? 'https://native.fixture.invalid' : $default; }
+function get_option( $key, $default = false ) { return 'home' === $key ? 'https://native.fixture.invalid' : ( $GLOBALS['worker_options'][$key] ?? $default ); }
 function home_url( $path = '/' ) { return get_option( 'home' ) . $path; }
 
 foreach ( [ 'publication_failed', 'publication_succeeded' ] as $kind ) {
@@ -89,6 +89,27 @@ class Previous_Delivery_Server extends Contract_Test_Server {
         if ( strpos( $url, '/deliveries/' . $this->previous_id ) !== false ) { return self::reply( $this->previous_status, '{}' ); }
         return parent::request( $url, $args );
     }
+}
+foreach ( [ 'planned', 'superseded', 'applying', 'ambiguous', 'prior_attempt' ] as $phase ) {
+    Contract_Test_Writer::reset();
+    $fixture = nova_contract_fixture(); $store = new Predecessor_Store(); $server = new Previous_Delivery_Server( $fixture );
+    $previous = $fixture['job']; $previous['id'] = 123;
+    $previous['phase'] = 'ambiguous' === $phase ? 'superseded' : ( 'prior_attempt' === $phase ? 'planned' : $phase );
+    $previous['payload']['content'] = $fixture['snapshot'];
+    $previous['payload']['content']['version_number']--;
+    $previous['payload']['content']['publication_status'] = 'draft';
+    $previous['payload']['discovery']['id'] = $server->previous_id = '99999999-9999-4999-8999-999999999999';
+    $previous['payload']['native_writer'] = 'fixed_mapping';
+    $previous['payload']['context'] = [ 'target_post_id' => 77, 'desired_status' => 'draft' ];
+    $previous['payload']['plan'] = [ 'context' => $previous['payload']['context'] ];
+    if ( 'superseded' === $phase ) { $previous['payload']['retired'] = [ 'phase' => 'planned' ]; }
+    if ( 'prior_attempt' === $phase ) { $previous['payload']['prior_attempts'] = [ [ 'phase' => 'applying' ] ]; }
+    $store->previous = [ $previous ];
+    $next = handover_worker( $fixture, $store, $server )->process( $fixture['job'] );
+    $safe = in_array( $phase, [ 'planned', 'superseded' ], true );
+    delivery_check( $safe === ( 'complete' === $next['state'] ) && ! Contract_Test_Writer::$recover && (int) $safe === Contract_Test_Writer::$apply,
+        'Only untouched retired plans can yield to the new live update: ' . $phase );
+    delivery_check( $safe ? ! empty( $store->retired[0][1]['no_native_commit'] ) : ! $store->retired, 'Retain evidence for ambiguous predecessors.' );
 }
 foreach ( [ 'retired', 'still_active', 'unknown_native' ] as $case ) {
     Contract_Test_Writer::reset(); $fixture = nova_contract_fixture(); $store = new Predecessor_Store(); $server = new Previous_Delivery_Server( $fixture );

@@ -155,7 +155,10 @@ test('delivery preference is explicit and a boolean binding response retains the
   const saved={...preset,revision:3},site='22222222-2222-4222-8222-222222222222',t=await fixture([saved],site),choice=t.control('Use these saved rules for new, unmapped deliveries');
   assert.equal(choice.checked,false);assert(!t.find('Save delivery preference').disabled);assert.equal(t.calls.length,2);assert(t.host.textContent.includes('Automatic use of local rules is off.'));assert(!t.host.textContent.includes('undefined'));
   choice.checked=true;t.replies.push({ok:true,value:true});await t.find('Save delivery preference').click();
-  const body=JSON.parse(t.calls.at(-1).options.body);assert.deepEqual(body,{site_id:site,enabled:true,profile_id:saved.id,profile_revision:3});
+  const body=JSON.parse(t.calls.at(-1).options.body);assert.deepEqual(body,{site_id:site,enabled:true,profile_id:saved.id,profile_revision:3,publish_first:false});
+  const first=t.control('Allow NOVA to publish a new unmapped article on its first delivery');
+  assert.equal(first.checked,false);first.checked=true;t.replies.push({ok:true,value:true});await t.find('Save delivery preference').click();
+  assert.equal(JSON.parse(t.calls.at(-1).options.body).publish_first,true);assert.equal(first.checked,true);
   const selector=t.control('Saved layout rules');selector.value=saved.id;selector.events.change();assert.equal(choice.checked,true);
   const label=t.control('Layout name');label.value='Revised profile';label.events.input();t.replies.push({ok:true,value:{...t.controller.getProfile(),revision:4}});await t.find('Save layout rules').click();assert.equal(choice.checked,false);assert(t.host.textContent.includes('revision 3'));assert(t.host.textContent.includes('does not replace'));
   choice.checked=false;t.replies.push({ok:true,value:true});await t.find('Save delivery preference').click();selector.events.change();assert.equal(choice.checked,false);

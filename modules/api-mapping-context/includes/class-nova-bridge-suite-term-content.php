@@ -23,11 +23,14 @@ final class Nova_Bridge_Suite_Term_Content {
         if ( ! preg_match( '/^[a-zA-Z0-9_-]{1,32}$/D', $taxonomy ) || $id < 1 ) { return self::error( 'Choose an existing category or editorial taxonomy item.', 404 ); }
         $type = get_taxonomy( $taxonomy );
         if ( ! $type || empty( $type->show_ui ) || ( empty( $type->public ) && empty( $type->publicly_queryable ) ) ) { return self::error( 'This taxonomy is not a public editorial destination.', 404 ); }
-        if ( ! current_user_can( 'manage_options' ) || ! current_user_can( 'edit_term', $id ) ) { return self::error( 'Administrator and category editing access are required.', 403 ); }
+        $allowed = current_user_can( 'manage_options' ) || ( is_callable( [ 'Nova_Bridge_Suite_Recipe_Term_Fields', 'can_access_fields' ] )
+            && Nova_Bridge_Suite_Recipe_Term_Fields::can_access_fields( $taxonomy ) );
+        if ( ! $allowed || ! current_user_can( 'edit_term', $id ) ) { return self::error( 'Category editing access is required.', 403 ); }
         $term = get_term( $id, $taxonomy ); if ( ! $term || is_wp_error( $term ) || $term->taxonomy !== $taxonomy ) { return self::error( 'The category item was not found in this taxonomy.', 404 ); }
         return [ 'id' => 'taxonomy:' . $taxonomy, 'type' => 'taxonomy', 'taxonomy' => $taxonomy ];
     }
     public static function can_access( $request ) {
+        if ( ! current_user_can( 'manage_options' ) ) { return self::error( 'Administrator access is required.', 403 ); }
         $nonce = $request->get_header( 'x-wp-nonce' ); if ( null !== $nonce && ( ! is_string( $nonce ) || ! wp_verify_nonce( $nonce, 'wp_rest' ) ) ) { return self::error( 'Reload WordPress to renew your session.', 403 ); }
         $resource = self::resource( (string) $request->get_param( 'taxonomy' ), self::id( $request->get_param( 'id' ) ) ); return is_wp_error( $resource ) ? $resource : true;
     }

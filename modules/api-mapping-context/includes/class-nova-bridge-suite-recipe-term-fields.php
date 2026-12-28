@@ -17,6 +17,15 @@ final class Nova_Bridge_Suite_Recipe_Term_Fields {
         try { return $callback(); }
         finally { [ self::$delivery, self::$skipped, self::$on_skip ] = $previous; }
     }
+    /** Only automated product category delivery may use the taxonomy's own permissions. */
+    public static function can_access_fields( string $taxonomy ): bool {
+        if ( current_user_can( 'manage_options' ) ) { return true; }
+        if ( ! self::$delivery || 'product_cat' !== $taxonomy ) { return false; }
+        $type = get_taxonomy( $taxonomy );
+        return ! empty( $type->cap->manage_terms ) && ! empty( $type->cap->edit_terms )
+            && current_user_can( $type->cap->manage_terms ) && current_user_can( $type->cap->edit_terms );
+    }
+
     private static function missing_on_delivery( string $taxonomy, array $declaration ): bool {
         if ( ! self::$delivery || ! empty( $declaration['local'] ) ) { return false; }
         $key = $declaration['key'] ?? '';
@@ -149,7 +158,7 @@ final class Nova_Bridge_Suite_Recipe_Term_Fields {
             if ( ! empty( $schema['readonly'] ) || ( isset( $schema['context'] ) && ! in_array( 'edit', (array) $schema['context'], true ) ) ) { $unavailable[] = [ 'label' => $schema['title'] ?? $key, 'key' => $key, 'reason' => 'This registered custom field is read-only.' ]; continue; }
             $checked = self::schema( $schema ); if ( is_wp_error( $checked ) ) { $unavailable[] = [ 'label' => $schema['title'] ?? $key, 'key' => $key, 'reason' => $checked->get_error_message() ]; continue; }
             $single = ! empty( $args['single'] ); if ( ! $single ) { $checked = [ 'type' => 'array', 'items' => $checked, 'maxItems' => 500 ]; }
-            $allowed = $id ? current_user_can( 'edit_term_meta', $id, $key ) : current_user_can( 'manage_options' );
+            $allowed = $id ? current_user_can( 'edit_term_meta', $id, $key ) : self::can_access_fields( $taxonomy );
             if ( ! $allowed ) { $unavailable[] = [ 'label' => $schema['title'] ?? $key, 'key' => $key, 'reason' => 'Your account cannot edit this custom field.' ]; continue; }
             $transport = $rest ? 'meta' : 'meta_all'; $stable = self::id( $transport, $key );
             $declarations[$stable] = [ 'key' => $key, 'rest_key' => (string) ( $rest_args['name'] ?? $key ), 'transport' => $transport, 'single' => $single, 'schema' => $checked, 'label' => 'content_below_products' === $key ? 'Bottom content — below products' : (string) ( $schema['title'] ?? $key ), 'description' => (string) ( $args['description'] ?? $schema['description'] ?? '' ), 'format' => 'content_below_products' === $key ? 'html' : '', 'auth_id' => self::callable_id( $args['auth_callback'] ?? null ), 'sanitize_id' => self::callable_id( $args['sanitize_callback'] ?? null ) ];
@@ -199,7 +208,7 @@ final class Nova_Bridge_Suite_Recipe_Term_Fields {
     private static function capture_with_authority( array $resource, int $id, array $declared_fields, array $authority = [] ) {
         if ( 'taxonomy' !== ( $resource['type'] ?? '' ) || ! is_string( $resource['taxonomy'] ?? null ) ) { return self::error( 'Choose a taxonomy destination.' ); }
         $taxonomy = $resource['taxonomy'];
-        if ( ! current_user_can( 'manage_options' ) || ( $id && ! current_user_can( 'edit_term', $id ) ) ) { return self::error( 'Administrator and category editing access are required.', 403 ); }
+        if ( ! self::can_access_fields( $taxonomy ) || ( $id && ! current_user_can( 'edit_term', $id ) ) ) { return self::error( 'Administrator and category editing access are required.', 403 ); }
         if ( $id ) { $term = get_term( $id, $taxonomy ); if ( ! $term || is_wp_error( $term ) || $term->taxonomy !== $taxonomy ) { return self::error( 'The category example no longer exists.', 404 ); } }
         $local = self::local_declarations( $taxonomy, $id, $declared_fields, $authority ); if ( is_wp_error( $local ) ) { return $local; }
         $catalog = self::registry( $taxonomy, $id, true, $local );
@@ -225,8 +234,9 @@ final class Nova_Bridge_Suite_Recipe_Term_Fields {
     }
     /** A local field is authorized only inside the administrator-reviewed, signed mapping/profile flow. */
     public static function authorize( array $declaration, string $taxonomy, int $id ): bool {
-        $key = $declaration['key'] ?? ''; if ( ! is_string( $key ) || self::protected_name( $key ) || self::provider_owned( $key, $taxonomy, $id ) || ! current_user_can( 'manage_options' ) || ( $id && ! current_user_can( 'edit_term', $id ) ) ) { return false; }
+        $key = $declaration['key'] ?? ''; if ( ! is_string( $key ) || self::protected_name( $key ) || self::provider_owned( $key, $taxonomy, $id ) || ! self::can_access_fields( $taxonomy ) || ( $id && ! current_user_can( 'edit_term', $id ) ) ) { return false; }
         $registered = function_exists( 'get_registered_meta_keys' ) ? array_merge( (array) get_registered_meta_keys( 'term', '' ), (array) get_registered_meta_keys( 'term', $taxonomy ) ) : [];
+        if ( $id && ! current_user_can( 'manage_options' ) && ! current_user_can( 'edit_term_meta', $id, $key ) ) { return false; }
         if ( ! empty( $declaration['local'] ) ) { return ! isset( $registered[$key] ) && ! isset( $GLOBALS['wp_rest_additional_fields'][$taxonomy][$key] ); }
         if ( 'rest' === ( $declaration['transport'] ?? '' ) ) { return is_callable( $GLOBALS['wp_rest_additional_fields'][$taxonomy][$key]['update_callback'] ?? null ); }
         return isset( $registered[$key] ) && ( ! $id || current_user_can( 'edit_term_meta', $id, $key ) );
@@ -299,7 +309,7 @@ final class Nova_Bridge_Suite_Recipe_Term_Fields {
     }
     public static function validate_blueprint( array $blueprint ) {
         if ( ! isset( $blueprint['term_fields'] ) ) { return $blueprint; } $bundle = $blueprint['term_fields'];
-        if ( ! is_array( $bundle ) || ! is_string( $bundle['taxonomy'] ?? null ) || ! is_int( $bundle['reference_id'] ?? null ) || ! is_array( $bundle['values'] ?? null ) || ! is_array( $bundle['declarations'] ?? null ) || ! is_string( $bundle['schema_hash'] ?? null ) || ! current_user_can( 'manage_options' ) || ( $bundle['reference_id'] && ! current_user_can( 'edit_term', $bundle['reference_id'] ) ) ) { return self::error( 'The declared category fields are incomplete or cannot be edited by this account.', 403 ); }
+        if ( ! is_array( $bundle ) || ! is_string( $bundle['taxonomy'] ?? null ) || ! is_int( $bundle['reference_id'] ?? null ) || ! is_array( $bundle['values'] ?? null ) || ! is_array( $bundle['declarations'] ?? null ) || ! is_string( $bundle['schema_hash'] ?? null ) || ! self::can_access_fields( $bundle['taxonomy'] ) || ( $bundle['reference_id'] && ! current_user_can( 'edit_term', $bundle['reference_id'] ) ) ) { return self::error( 'The declared category fields are incomplete or cannot be edited by this account.', 403 ); }
         $authority = $bundle['local_authority'] ?? []; if ( $authority ) { $record = self::saved_authority( $bundle['taxonomy'], $authority ); if ( is_wp_error( $record ) ) { return $record; } if ( Nova_Bridge_Suite_Recipe_Engine::digest( $record['recipe']['blueprint']['term_fields']['local_declarations'] ?? [] ) !== Nova_Bridge_Suite_Recipe_Engine::digest( $bundle['local_declarations'] ?? [] ) ) { return self::error( 'The approved local field schema does not match this target capture.', 409 ); } }
         $local = self::local_declarations( $bundle['taxonomy'], $bundle['reference_id'], $bundle['local_declarations'] ?? [], $authority ); if ( is_wp_error( $local ) ) { return $local; }
         $catalog = self::registry( $bundle['taxonomy'], $bundle['reference_id'], false, $local );

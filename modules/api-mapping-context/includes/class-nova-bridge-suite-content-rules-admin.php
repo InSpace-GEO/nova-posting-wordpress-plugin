@@ -183,6 +183,6 @@ final class Nova_Bridge_Suite_Content_Rules_Admin {
         $profile = self::saved_profile( $body );
         if ( is_wp_error( $profile ) ) { return $profile; }
         if ( ! in_array( $profile['post_type'], [ 'page', 'post' ], true ) ) { return self::error( 'delivery_post_type', 'Fetched deliveries support pages or posts with simple post-name URLs. Custom post types remain available for local draft creation.' ); }
-        return self::response( Nova_Bridge_Suite_Content_Rules::bind( $site, $profile['id'], $profile['revision'] ) );
+        return self::response( Nova_Bridge_Suite_Content_Rules::bind( $site, $profile['id'], $profile['revision'], true === ( $body['publish_first'] ?? false ) ) );
     }
 }

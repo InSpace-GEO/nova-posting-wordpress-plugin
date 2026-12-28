@@ -30,11 +30,11 @@ function home_url( $path = '/' ) { return get_option( 'home', 'https://example.t
 function wp_parse_url( $url ) { return parse_url( $url ); }
 function add_option( $key, $value, ...$rest ) { if ( isset( $GLOBALS['options'][$key] ) ) { return false; } $GLOBALS['options'][$key] = $value; return true; }
 function update_option( $key, $value, ...$rest ) { $GLOBALS['options'][$key] = $value; return true; }
-function current_user_can( $cap, $id = 0 ) { return $GLOBALS['permission'] && get_current_user_id() !== 3; }
+function current_user_can( $cap, $id = 0 ) { return $GLOBALS['permission'] && get_current_user_id() !== 3 && $cap !== ( $GLOBALS['denied_cap'] ?? '' ); }
 function get_current_user_id() { return $GLOBALS['current_user'] ?? 1; }
 function wp_set_current_user( $id ) { $GLOBALS['current_user'] = $id; }
 function get_template() { return $GLOBALS['active_theme'] ?? 'not-astra'; }
-function get_post_type_object( $type ) { return $type === 'page' ? (object) [ 'cap' => (object) [ 'create_posts' => 'edit_pages', 'edit_posts' => 'edit_pages', 'publish_posts' => 'publish_pages' ] ] : null; }
+function get_post_type_object( $type ) { return $type === 'page' ? (object) [ 'cap' => (object) [ 'create_posts' => 'edit_pages', 'edit_posts' => 'edit_pages', 'publish_posts' => 'publish_pages', 'edit_others_posts' => 'edit_others_pages' ] ] : null; }
 function sanitize_text_field( $value ) { return trim( strip_tags( $value ) ); }
 function wp_strip_all_tags( $value ) { return strip_tags( $value ); }
 function wp_kses_post( $value ) { return preg_replace( '#<script\\b[^>]*>.*?</script>#is', '', $value ); }

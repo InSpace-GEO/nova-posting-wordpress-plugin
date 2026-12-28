@@ -151,11 +151,11 @@ final class Nova_Bridge_Suite_Content_Rules {
         return is_array( $binding ) ? $binding : [];
     }
 
-    public static function bind( string $site_id, string $profile_id, int $revision ) {
+    public static function bind( string $site_id, string $profile_id, int $revision, bool $publish_first = false ) {
         if ( ! self::uuid( $site_id ) || ! self::uuid( $profile_id ) || $revision < 1 ) { return self::error( 'binding', 'Bind an explicit site UUID to a saved immutable profile revision.' ); }
-        return self::mutate( static function ( array $state ) use ( $site_id, $profile_id, $revision ) {
+        return self::mutate( static function ( array $state ) use ( $site_id, $profile_id, $revision, $publish_first ) {
             $profile = self::revision( $state, $profile_id, $revision ); if ( is_wp_error( $profile ) ) { return $profile; }
-            $state['bindings'][ $site_id ] = [ 'site_id' => $site_id, 'profile_id' => $profile_id, 'profile_revision' => $revision, 'profile_digest' => self::digest( $profile ) ];
+            $state['bindings'][ $site_id ] = [ 'site_id' => $site_id, 'profile_id' => $profile_id, 'profile_revision' => $revision, 'profile_digest' => self::digest( $profile ), 'publish_first' => $publish_first ];
             return [ 'state' => $state, 'result' => true ];
         } );
     }

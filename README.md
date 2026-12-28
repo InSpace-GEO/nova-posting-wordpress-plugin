@@ -12,6 +12,8 @@ On a site using NOVA Bridge Suite, let in-flight deliveries finish, then deactiv
 
 If you installed 1.0.0, upload the latest release ZIP once and choose **Replace current with uploaded**. From 1.0.1 onward, the active plugin checks the public GitHub release during WordPress's normal update check. Install available updates under **Dashboard → Updates** or enable auto-updates under **Plugins**. No GitHub account or token is needed on the site.
 
+For a managed deployment, review [the connection guide](docs/managed-connections.md) before enabling delivery. It covers environment-specific credentials, a dedicated publishing member, approved image sources and gateway access.
+
 In **Settings → NOVA Settings**, enable the optional modules the site uses and save the connection credentials and posting author. Compatible delivery starts automatically once those settings are complete. Manage pauses in the NOVA app. If installations share a NOVA site ID, expand **Multi-site WordPress** to configure URL routing.
 
 To switch from a test service to production, enter the new service URL, website identifier and credentials and click **Save NOVA connection**. A dialog asks whether to **Copy and synchronize** the current layouts and mappings or **Switch without copying**. Pending deliveries from the previous connection are cancelled locally and its delivery history is kept in a separate private archive; a notice after saving says how many deliveries were cancelled. Existing WordPress content and installation URL-routing choices are kept. This does not delete published pages or cancel records on the old remote service. If a delivery or layout operation is running, wait for it to finish and save again. Credential updates within the same service and website keep layouts and queued work and show no dialog.
@@ -22,9 +24,11 @@ Upgrading preserves the current connection's layouts and approvals. If an earlie
 
 If you paused delivery in WordPress on an earlier version, set the pause in NOVA before upgrading to 1.0.2 if you want it to remain in effect.
 
-WordPress suggests a site member based on published posts, pages and editorial custom posts. Select the byline under **Posting author**. New content uses that account as its author, including an account with the standard Author role. Updates preserve the existing byline. The administrator who saves the selection supplies the execution identity for native writing, with WordPress and provider permission checks applied to that administrator.
+WordPress suggests a site member based on published posts, pages and editorial custom posts. Select the byline under **Posting author**. New content uses that account as its author, including an account with the standard Author role. Updates preserve the existing byline.
 
-The picker suggests accounts with native publishing capabilities and retains an explicitly selected active site member. On an existing connection, an administrator must save the author selection once to authorize separate execution. Already planned deliveries retain their recorded execution and author identities through retries. Deleting an author or revoking the execution account�s required permissions requires attention before new writing.
+By default, the administrator who saves the connection supplies the permissions for automated writing. To use a [dedicated execution account](docs/dedicated-execution-account.md), open **NOVA connection > Connection details > Advanced · Execution account**, choose a non-administrative writer and click **Save NOVA connection**. When `NOVA_POSTING_ACTOR_USER_ID` is set for this site, the account is read-only and site configuration takes precedence.
+
+Already planned deliveries retain their recorded execution and author identities through retries. Resolve unfinished work before changing accounts.
 
 Under **Layouts**, choose an example, map its fields and save directly from **Content rules** in step 3. Check the sync result on that screen. The posting service selects a template before it adapts the article.
 
@@ -41,6 +45,26 @@ To give NOVA different content for each page, choose **Create independent copy f
 This supports Elementor Global widgets, Template widgets and a Shortcode widget containing a single `[elementor-template id="..."]` shortcode. Arbitrary executable shortcodes cannot be converted into native Elementor layouts. Missing, unsupported or circular library references need attention before saving. Existing saved mappings keep their fields and revisions; reopen and sync a revision previously blocked only by a supported shared component, or capture it again to choose independent copies.
 
 When exporting a layout that keeps shared components, the receiving installation needs matching published Elementor library content. Import checks its contents and media before resolving local IDs; matching numbers alone are insufficient. Independent copies carry their captured elements, while their local media dependencies follow the normal import checks.
+
+## Delivery and scheduled work
+
+Ordinary storefront visits do not start delivery checks or synchronize NOVA Blog and Service templates. Save the connection to start setup. After a configuration-only change, open the WordPress dashboard as an administrator or let WordPress cron or WP-CLI load the plugin to run the catch-up check. Keep scheduled tasks working for retries when the site cannot reach its own continuation URL. Signed notifications and accepted continuations can start a batch directly.
+
+### Upgrading an existing site
+
+Finish or reconcile open deliveries first. Some prepared layouts record the plugin and builder versions used to plan a write. Changing either version mid-delivery can stop that operation. Keep its original operation ID and review the existing item and recovery record before retrying. Test with several deliveries in one batch and verify [scheduled recovery](docs/delivery-notifications.md). Immediate follow-up calls require a reachable HTTPS REST URL with a trusted certificate and no redirect.
+
+Existing Blog and Service archives keep their URL priority, including when a WordPress Page uses the same path. Resolve any dashboard warning by choosing a separate URL for the Page or archive and checking existing links. Older single-type Blog setups keep their generic content endpoint and saved field mappings. Newly enabled modules without prior settings or content protect existing Pages. New implicit Blog registrations use the `blog` base.
+
+Older stores keep the native WordPress category REST behavior even if the WooCommerce rich text module is off. To stop requesting that extra category route on a managed upgrade, define `NOVA_WORDPRESS_LEGACY_PRODUCT_CAT_REST` as boolean `false` before plugins load. Check integrations and mapped category fields first. The enabled rich text module still requests the route. WooCommerce and other plugins can also enable it independently.
+
+## Install with Composer on Bedrock
+
+Add `https://github.com/InSpace-GEO/nova-posting-wordpress-plugin.git` as a `vcs` repository in the site's `composer.json`. Allow `composer/installers` in the site's `config.allow-plugins` and keep Bedrock's `type:wordpress-plugin` path at `web/app/plugins/{$name}/`.
+
+Run `composer require inspace-geo/nova-wordpress-plugin:X.Y.Z` with the exact version of a `vX.Y.Z` tag that includes `composer.json`. Verify `web/app/plugins/nova-wordpress-plugin/nova-wordpress-plugin.php` and activate the plugin. For each upgrade, repeat with the new version, test the locked build and deploy the same `composer.lock` with `composer install`. Set `NOVA_WORDPRESS_DISABLE_UPDATES` to `true` before WordPress loads the plugin and apply updates through Composer.
+
+Use `composer install --prefer-dist` for deployments. Git archives exclude `tests` directories, `tools` and `docs`. If Composer installs from source, exclude those directories and `.git` from the web deployment.
 
 ## Share a layout across WordPress installations
 
@@ -182,13 +206,13 @@ Merging a PR puts the change on `main`. Publishing a GitHub release makes the up
 
 ### Compatibility with installed copies
 
-The GitHub repository is `InSpace-GEO/nova-posting-wordpress-plugin`. Keep its former name, `InSpace-GEO/nova-wordpress-plugin`, reserved so GitHub continues to redirect update requests from installed copies. The plugin header's `Update URI` and the URL checked in `includes/updates.php` must match exactly.
+The GitHub repository is `InSpace-GEO/nova-posting-wordpress-plugin`. Keep its former name, `InSpace-GEO/nova-wordpress-plugin`, reserved so GitHub continues to redirect update requests from installed copies. New installations use the canonical repository. The updater also accepts a cached header from earlier versions. See [release integrity](docs/release-integrity.md) for checksums, optional signature verification and deployment controls.
 
-Keep the WordPress slug `nova-wordpress-plugin`, the installed path `nova-wordpress-plugin/nova-wordpress-plugin.php`, and the release asset names in step 3 stable. For step 4, fetch both assets anonymously through the former repository URL. Check that the downloaded ZIP matches the published SHA-256 digest and contains the existing plugin path. When changing update routing or packaging, verify an in-place upgrade from an older active version on staging.
+Keep the WordPress slug `nova-wordpress-plugin`, the installed path `nova-wordpress-plugin/nova-wordpress-plugin.php`, and the release asset names in step 3 stable. For step 4, fetch both assets anonymously through both the current and former repository URLs. Check that the downloaded ZIP matches the published SHA-256 digest and contains the existing plugin path. When changing update routing or packaging, verify an in-place upgrade from an older active version on staging.
 
 ### Release steps
 
 1. Before release, use a PR to set the same new version in the plugin header and `NOVA_BRIDGE_SUITE_VERSION` in `nova-wordpress-plugin.php`, and in the `Stable tag` in `readme.txt`. Add the user-facing changes to the changelog in `readme.txt`. This can be part of the feature or hotfix PR.
-2. After merge, check out the exact `main` commit to be released and run `python tools/package.py OUTPUT_DIRECTORY`. Test the generated installable ZIP on staging.
+2. After merge, check out the exact `main` commit to be released and run `python tools/package.py OUTPUT_DIRECTORY`. Check the manifest digest, sign the manifest when publishing signed releases, and test the generated installable ZIP on staging.
 3. Manually create a GitHub release at that same commit. For version `X.Y.Z`, use tag `vX.Y.Z` and title `X.Y.Z`. Attach both generated files, `nova-wordpress-plugin-X.Y.Z.zip` and `wordpress-update.json`, then publish the stable release as **Latest**.
-4. Verify that the public manifest reports the new version and that the versioned ZIP downloads without GitHub credentials. Sites discover the release at their next WordPress update check and can install it automatically if they have enabled auto-updates. [Public update manifest](https://github.com/InSpace-GEO/nova-wordpress-plugin/releases/latest/download/wordpress-update.json)
+4. Verify that the public manifest reports the new version and that the versioned ZIP downloads without GitHub credentials. Sites discover the release at their next WordPress update check and can install it automatically if they have enabled auto-updates. [Public update manifest](https://github.com/InSpace-GEO/nova-posting-wordpress-plugin/releases/latest/download/wordpress-update.json)

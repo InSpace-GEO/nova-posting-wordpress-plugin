@@ -192,7 +192,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
         return self::guard( static function () use ( $content, $configuration ) {
             $local = self::validate_configuration( $content, $configuration ); $resolved = self::target( $content, $configuration, $local['stored_layout']['post_type'] );
             $publication = Nova_Bridge_Suite_Publication_Policy::publication( $content, $local['routing']['publication'] ?? 'preserve', $resolved['post_id'] ? (string) get_post_status( $resolved['post_id'] ) : '' );
-            if ( ! in_array( $publication, [ 'publish', 'draft', 'preserve' ], true ) ) { self::fail( 'publication', 'This publication policy is unsupported.' ); }
+            if ( ! in_array( $publication, [ 'publish', 'draft', 'preserve' ], true ) ) { self::fail( 'publication', 'The requested status conflicts with the target. A draft can only create or update a draft. Check the existing page and site restrictions.' ); }
             return [ 'mode' => 'stored_layout_v3', 'reference' => [ 'reference_type' => 'post', 'reference_id' => $resolved['post_id'] ], 'routing' => [ 'operation' => $resolved['post_id'] ? 'update' : 'create', 'publication' => 'preserve' === $publication && ! $resolved['post_id'] ? 'draft' : $publication ] ];
         } );
     }
@@ -280,6 +280,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
             // changed since the previous publication. Freeze today's state for this operation's
             // apply/recovery checks; do not require the previous success's whole-page digest.
             $plan = [ 'format' => self::FORMAT, 'operation_id' => $operation, 'context' => $context, 'site_id' => $content['site_id'], 'template_id' => $configuration['template']['id'], 'template_revision' => $configuration['template']['revision'], 'profile_digest' => $configuration['profile_digest'], 'layout_digest' => $compiled['layout_digest'], 'post_type' => $type, 'payload' => $payload, 'post_fields' => $post_fields, 'target' => $target, 'target_post_id' => $target_id, 'desired_status' => $status, 'provider' => $provider, 'native_before' => $before, 'association_before' => $association, 'delivery_identity' => array_intersect_key( $content, array_flip( [ 'site_id', 'url_id', 'content_item_id', 'content_item_version_id', 'version_number', 'source_sha256', 'language', 'url_family' ] ) ) ];
+            if ( 'draft' === $status && ! array_key_exists( 'publication_status', $content ) && 'publish' === ( $plan['native_before']['status'] ?? '' ) ) { $plan['legacy_draft'] = true; }
             if ( isset( $content['primary_image'] ) ) { $plan['primary_image'] = $content['primary_image'] + [ 'page_slug' => $plan['target']['slug'] ?? '' ]; }
             if ( ! $target_id && ! empty( $local['fixed_terms'] ) ) {
                 $plan['fixed_terms'] = self::checked( Nova_WordPress_Fixed_Terms::resolve( $local['fixed_terms'], $type, $content['language'] ?? '', false, in_array( $target['native_language']['provider'] ?? '', [ 'wpml', 'polylang' ], true ) ? $target['native_language']['code'] : '' ) );
@@ -320,6 +321,14 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
     private static function assert_plan( array $plan, string $operation ): void {
         $copy = $plan; unset( $copy['plan_digest'] );
         if ( ( $plan['format'] ?? '' ) !== self::FORMAT || $operation !== ( $plan['operation_id'] ?? '' ) || ! Nova_Bridge_Suite_Posting_Protocol::uuid( $operation ) || self::digest( $copy ) !== ( $plan['plan_digest'] ?? '' ) ) { self::fail( 'plan_identity', 'The retained native plan or operation identity changed.' ); }
+    }
+    /** An orphaned reservation still belongs to the original digest. */
+    public static function can_replan( array $plan, string $operation ) {
+        return self::guard( static function () use ( $plan, $operation ) {
+            global $wpdb;
+            self::assert_plan( $plan, $operation );
+            return null === self::option( self::operation_key( $operation ) ) && empty( $wpdb->last_error ) && ! self::reserved_post( $plan );
+        } );
     }
     public static function inspect_elementor( array $plan, string $operation ) {
         return self::guard( static function () use ( $plan, $operation ) {
@@ -488,6 +497,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
                     if ( $found ) { $record['post_id'] = $found; $record['state'] = 'reserved'; self::checkpoint( $key, $record ); }
                     elseif ( $record['state'] === 'creating' ) { self::fail( 'create_unknown', 'An uncertain creation has no unique reservation. Inspect it before trying again.' ); }
                     else {
+                        if ( ! Nova_Bridge_Suite_Posting_Actor::can_reserve( $author, $plan['post_type'] ) ) { self::fail( 'permission', 'The execution account cannot create a draft for this author.' ); }
                         if ( $plan['association_before'] && ! self::deleted_demo( $plan['association_before'], $plan['target']['target_url'] ) ) {
                             self::fail( 'target_changed', 'The previous demo page is no longer eligible for replacement.' );
                         }
@@ -507,6 +517,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
                     }
                 }
                 $id = (int) $record['post_id']; if ( ! current_user_can( 'edit_post', $id ) ) { self::fail( 'permission', 'The configured actor cannot edit the retained page.' ); }
+                if ( 'draft' === $plan['desired_status'] && ! Nova_Bridge_Suite_Publication_Policy::still_draft( $id ) && ! Nova_Bridge_Suite_Publication_Policy::legacy_draft( $plan, $id ) ) { self::fail( 'human_changed', 'The page is no longer a draft.' ); }
                 $saved = in_array( $record['state'], [ 'saving', 'fields', 'saved', 'publishing' ], true );
                 if ( $plan['target_post_id'] || $saved ) { self::checked( Nova_Bridge_Suite_Translation_Source::preflight( $plan, $id ) ); }
                 if ( $record['state'] === 'saving' && self::pending_featured( $plan, $id ) ) {
@@ -540,6 +551,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
                     // Import after reservation, but before the native-save checkpoint. An interrupted
                     // download/sideload can resume its journal without claiming the document was saved.
                     self::checked( Nova_Bridge_Suite_Native_Media::resolve( $plan['builder'] ?? 'elementor', $id, $plan['payload'], $operation, true, $plan['primary_image'] ?? [] ) );
+                    if ( 'draft' === $plan['desired_status'] && ! Nova_Bridge_Suite_Publication_Policy::still_draft( $id ) && ! Nova_Bridge_Suite_Publication_Policy::legacy_draft( $plan, $id ) ) { self::fail( 'human_changed', 'The page was published during media preparation.' ); }
                     if ( ! $plan['target_post_id'] && ! isset( $record['reserved_save_digest'] ) ) {
                         $record['reserved_save_digest'] = self::reserved_save_digest( $plan, $id );
                     }
@@ -556,6 +568,7 @@ final class Nova_Bridge_Suite_Stored_Layout_Writer {
                 }
                 $record['state'] = 'saved'; self::checkpoint( $key, $record ); self::check_url( $plan, $id );
                 if ( get_post_status( $id ) !== $plan['desired_status'] ) {
+                    if ( 'draft' === $plan['desired_status'] && ! Nova_Bridge_Suite_Publication_Policy::legacy_draft( $plan, $id ) ) { self::fail( 'human_changed', 'The page is no longer a draft. Its status was left unchanged.' ); }
                     Nova_Bridge_Suite_Draft_Slug::for_post( $id, static function () use ( $plan, $id, &$record, $key ) {
                         // A resumed plan may predate an editor moving the existing target back to draft.
                         if ( $plan['target_post_id'] && 'publish' === $plan['desired_status'] && 'draft' === get_post_status( $id )

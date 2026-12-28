@@ -6,11 +6,37 @@ require_once __DIR__ . '/class-nova-bridge-suite-shared-layouts.php';
 require_once __DIR__ . '/class-nova-bridge-suite-owned-cpt-routes.php';
 
 final class Nova_Bridge_Suite_Owned_CPT_Sync {
-    public static function bootstrap(): void { add_action( 'wp_loaded', [ __CLASS__, 'guarded_refresh' ], 100 ); }
+    public static function bootstrap(): void {
+        $refresh = static function () {
+            static $attempted = false;
+            if ( $attempted ) { return; }
+            $attempted = true;
+            try {
+                self::guarded_refresh();
+            } catch ( Throwable $ignored ) {
+                // Like a busy authoring lock, retry on a subsequent request. A failing
+                // field callback must not interrupt delivery or other shutdown hooks.
+                try { error_log( 'NOVA profile refresh interrupted.' ); } catch ( Throwable $ignored ) {}
+            }
+        };
+        add_action( 'wp_loaded', static function () use ( $refresh ) {
+            if ( Nova_Bridge_Suite_Posting_Delivery::maintenance_request() ) { $refresh(); }
+        }, 100 );
+        // Alternate cron can run before wp_loaded finishes. REST callbacks run later.
+        // In both cases refresh before the worker takes its separate connection lock.
+        add_action( Nova_Bridge_Suite_Posting_Delivery::CRON_HOOK, $refresh, 9 );
+        add_action( 'shutdown', static function () use ( $refresh ) {
+            if ( Nova_Bridge_Suite_Posting_Delivery::has_queued_work() ) { $refresh(); }
+        }, 19 );
+    }
 
     public static function guarded_refresh(): void {
         // Skip (and retry on a later request) while a connection switch or layout change runs.
-        Nova_Bridge_Suite_Posting_Connection::authoring( [ __CLASS__, 'refresh' ] );
+        Nova_Bridge_Suite_Posting_Connection::authoring( static function () {
+            // A switch can finish between REST intake and shutdown.
+            wp_cache_delete( Nova_Bridge_Suite_Posting_Settings::OPTION, 'options' );
+            self::refresh();
+        } );
     }
 
     /** Field revisions and URL routes can change independently. Neither needs a polling cron. */

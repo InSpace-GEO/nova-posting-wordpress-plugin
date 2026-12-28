@@ -1,5 +1,6 @@
 <?php
 function remove_accents( $value ) { return $value; }
+function apply_filters( $name, $value ) { return $value; }
 define('ABSPATH', __DIR__ . '/');
 class WP_Error { private $code; private $message; public function __construct($c,$m='',$d=[]) { $this->code=$c;$this->message=$m; } public function get_error_code(){return $this->code;} public function get_error_message(){return $this->message;} }
 function is_wp_error($v){return $v instanceof WP_Error;} function wp_json_encode($v,$f=0){return json_encode($v,$f);} function wp_cache_delete($k,$g){} function get_option($k,$d=false){return $GLOBALS['options'][$k]??$d;} function add_option($k,$v,...$r){if(isset($GLOBALS['options'][$k]))return false;$GLOBALS['options'][$k]=$v;return true;} function update_option($k,$v,...$r){$GLOBALS['options'][$k]=$v;return true;}
@@ -23,6 +24,30 @@ reset_fake();[$c,$cfg]=fixture();$cfg['local']['routing']['post_type']='hijack';
 reset_fake();[$c,$cfg]=fixture();unset($c['destination_values'][Nova_Bridge_Suite_Writing_Adapter::field_id('/meta/sp_intro')]);$p=ok(Nova_Bridge_Suite_Owned_CPT_Writer::plan($c,$cfg,['operation_id'=>uuid(1)]));ok(Nova_Bridge_Suite_Owned_CPT_Writer::apply($p,uuid(1)));check(!isset($meta[10]['sp_intro']),'Absent optional field untouched');
 reset_fake(); [$c,$cfg]=fixture(); $existing=(object)['ID'=>23,'post_type'=>'service_page','post_status'=>'publish','post_title'=>'Original','post_name'=>'article','post_parent'=>0,'post_content_filtered'=>'']; $posts[23]=$existing; $meta[23]=['sp_intro'=>'before','sp_global_cta'=>'keep']; $policy=ok(Nova_Bridge_Suite_Owned_CPT_Writer::policy($c,$cfg)); check($policy['reference']['reference_id']===23 && $policy['routing']['operation']==='update','Existing exact URL resolves to native CPT'); $p=ok(Nova_Bridge_Suite_Owned_CPT_Writer::plan($c,$cfg,['operation_id'=>uuid(1)])); $r=ok(Nova_Bridge_Suite_Owned_CPT_Writer::apply($p,uuid(1)));check($r['post_id']===23&&$inserts===0&&$meta[23]['sp_global_cta']==='keep','Existing CPT updates and preserves CTA');
 reset_fake(); [$c,$cfg]=fixture(); $posts[23]=(object)['ID'=>23,'post_type'=>'other_type','post_status'=>'publish','post_title'=>'Original','post_name'=>'article','post_parent'=>0,'post_content_filtered'=>''];check(is_wp_error(Nova_Bridge_Suite_Owned_CPT_Writer::plan($c,$cfg,['operation_id'=>uuid(1)])) && $inserts===0,'URL owned by another CPT rejected');
+foreach ( [ 'service_page', 'blog' ] as $type ) {
+    reset_fake();
+    [ $initial, $config ] = fixture( $type );
+    $initial['publication_status'] = 'draft';
+    $draft = ok( Nova_Bridge_Suite_Owned_CPT_Writer::plan( $initial, $config, [ 'operation_id' => uuid( 401 ) ] ) );
+    $saved = ok( Nova_Bridge_Suite_Owned_CPT_Writer::apply( $draft, uuid( 401 ) ) );
+    $id = $saved['post_id'];
+    check( 'draft' === get_post_status( $id ), 'NOVA can create a custom post as a draft.' );
+    [ $update, $config ] = fixture( $type, '502' );
+    $update['publication_status'] = 'draft';
+    $pending = ok( Nova_Bridge_Suite_Owned_CPT_Writer::plan( $update, $config, [ 'operation_id' => uuid( 402 ) ] ) );
+    $posts[$id]->post_status = 'publish';
+    $before = clone $posts[$id]; $fields = $meta;
+    check( is_wp_error( Nova_Bridge_Suite_Owned_CPT_Writer::apply( $pending, uuid( 402 ) ) ), 'Refuse an update when an editor has published the draft.' );
+    $live = ok( Nova_Bridge_Suite_Owned_CPT_Writer::plan( $update, $config, [ 'operation_id' => uuid( 403 ) ] ) );
+    check( 'publish' === $live['desired_status'], 'A fresh draft request preserves live custom post visibility.' );
+    check( $before == get_post( $id ) && $fields === $meta && 1 === $saves && 1 === $inserts, 'Live content and custom fields remain untouched.' );
+    unset( $update['publication_status'] );
+    $config['local']['routing']['publication'] = 'draft';
+    $config['profile_digest'] = hash( 'sha256', Nova_Bridge_Suite_Writing_Adapter::canonical_json( $config['local'] ) );
+    $legacy = ok( Nova_Bridge_Suite_Owned_CPT_Writer::plan( $update, $config, [ 'operation_id' => uuid( 404 ) ] ) );
+    $result = ok( Nova_Bridge_Suite_Owned_CPT_Writer::apply( $legacy, uuid( 404 ) ) );
+    check( $result['post_id'] === $id && 'draft' === get_post_status( $id ), 'A legacy update follows the configured draft mapping.' );
+}
 foreach(['service_page','blog'] as $type){
     foreach(['/article/','article/'] as $relative){
         reset_fake();[$c,$cfg]=fixture($type);$c['url']=$relative;
