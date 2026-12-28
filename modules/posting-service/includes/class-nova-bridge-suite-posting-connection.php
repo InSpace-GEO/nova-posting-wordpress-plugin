@@ -134,6 +134,17 @@ final class Nova_Bridge_Suite_Posting_Connection {
 
     /** Prevent programmatic settings writes from bypassing the guarded form workflow. */
     public static function protect_update( $next, $old ) {
+        if ( ! self::$saving && ( ! empty( $old['dedicated_actor'] ) || ! empty( $next['dedicated_actor'] )
+            || ! empty( $old['dashboard_actor'] ) || ! empty( $next['dashboard_actor'] ) ) ) {
+            foreach ( [ 'actor_user_id', 'dedicated_actor', 'dashboard_actor' ] as $key ) {
+                if ( ( $old[$key] ?? null ) !== ( $next[$key] ?? null ) ) {
+                    if ( function_exists( 'add_settings_error' ) ) {
+                        add_settings_error( Nova_Bridge_Suite_Posting_Settings::OPTION, 'nova_posting_account_form', 'Use Save NOVA connection to change the execution account.' );
+                    }
+                    return $old;
+                }
+            }
+        }
         if ( ! self::$saving && is_array( $old ) && is_array( $next ) && self::changed( $old, $next ) ) {
             add_settings_error( Nova_Bridge_Suite_Posting_Settings::OPTION, 'nova_posting_switch_form', 'Use Save NOVA connection to confirm an environment switch.' );
             return $old;

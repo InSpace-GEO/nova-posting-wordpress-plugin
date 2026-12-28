@@ -8,7 +8,13 @@ Contract_Test_Writer::$crash = true;
 $old = $worker->process( $job );
 Contract_Test_Writer::$crash = false;
 delivery_check( 'applying' === $old['phase'] && 1 === $old['payload']['context']['actor_user_id'], 'The interrupted administrator operation has a pinned actor.' );
-define( 'NOVA_POSTING_ACTOR_USER_ID', 2 );
+if ( defined( 'NOVA_TEST_DASHBOARD_SELECTION' ) ) {
+    $GLOBALS['worker_options'][Nova_Bridge_Suite_Posting_Actor::CONNECTION_OPTION] = [
+        'actor_user_id' => 2, 'dedicated_actor' => true, 'dashboard_actor' => true,
+    ];
+} else {
+    define( 'NOVA_POSTING_ACTOR_USER_ID', 2 );
+}
 $GLOBALS['restricted_member'] = 2;
 $fixture = $server->fixture;
 $fixture['connection']['actor_user_id'] = 2;

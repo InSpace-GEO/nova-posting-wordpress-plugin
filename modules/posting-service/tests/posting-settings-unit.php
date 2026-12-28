@@ -19,7 +19,7 @@ $saved = []; $admin = true; $errors = [];
 $users = [ 17 => (object) [ 'ID' => 17, 'display_name' => 'Site editor' ], 28 => (object) [ 'ID' => 28, 'display_name' => 'NOVA <author>' ] ];
 function get_option( $key, $default ) { return Nova_Bridge_Suite_Posting_Settings::OPTION === $key ? $GLOBALS['saved'] : $default; }
 function current_user_can( $cap ) { return $GLOBALS['admin']; }
-function get_current_user_id() { return 17; }
+function get_current_user_id() { return $GLOBALS['saving_admin'] ?? 17; }
 function get_transient( $key ) { return $GLOBALS['transients'][$key] ?? false; }
 function delete_transient( $key ) { unset( $GLOBALS['transients'][$key] ); }
 function set_transient( $key, $value, $ttl ) { $GLOBALS['transients'][$key] = $value; return true; }
@@ -152,6 +152,44 @@ check( str_contains( render_form(), '/cms/custom/nova-bridge/v1/posting/ready' )
 $rest_base = '/?rest_route=/';
 check( str_contains( render_form(), 'Never expose a shared entry point' ), 'Query-based endpoints require additional hosting review.' );
 unset( $rest_base );
+// The byline, administrator and execution member can all be different.
+function execution_fields( $id ): array {
+    check( 1 === preg_match( '~\[execution_state\]" value="([^"]+)"~', render_form(), $matches ), 'The account choice is tied to the displayed execution state.' );
+    return [ 'execution_user_id' => $id, 'execution_state' => $matches[1] ];
+}
+$users[17] = (object) [ 'ID' => 17, 'display_name' => 'Administrator' ];
+$users[28] = (object) [ 'ID' => 28, 'display_name' => 'NOVA <author>' ];
+$users[31] = (object) [ 'ID' => 31, 'display_name' => 'Second publisher' ];
+$markup = render_form();
+check( 1 === preg_match( '~<details class="nova-execution-account"><summary>Advanced · Execution account</summary>(.*?)</details>~s', $markup, $panel ), 'The optional picker starts collapsed.' );
+check( str_contains( $panel[1], '[execution_user_id]' ) && ! str_contains( $panel[1], 'value="17"' ) && str_contains( $panel[1], 'NOVA &lt;author&gt; (#28)' ), 'Only eligible choices with escaped names and distinct IDs are displayed.' );
+check( ! isset( Nova_Bridge_Suite_Posting_Settings::sanitize( $blank + execution_fields( '0' ) )['dedicated_actor'] ), 'The default preserves existing execution behavior.' );
+$pin = execution_fields( '28' ) + [ 'author_user_id' => '31' ];
+foreach ( [ 17, '-1', '28abc', '028', true, null, [], '999', '' ] as $bad ) {
+    check( $saved === Nova_Bridge_Suite_Posting_Settings::sanitize( [ 'execution_user_id' => $bad ] + $pin ), 'Invalid and privileged selections are rejected.' );
+}
+$admin = false;
+check( Nova_Bridge_Suite_Posting_Settings::sanitize( $pin ) === $saved, 'Only a settings administrator can pin an account.' );
+$admin = true;
+$saved = Nova_Bridge_Suite_Posting_Settings::sanitize( $pin );
+check( $saved['dashboard_actor'] && $saved['dedicated_actor'] && 28 === $saved['actor_user_id'] && 31 === $saved['author_user_id'] && $saved['enabled'], 'An administrator can pin an eligible member and a different byline.' );
+check( 28 === Nova_Bridge_Suite_Posting_Actor::dedicated_id() && null === Nova_Bridge_Suite_Posting_Actor::configured_id(), 'Dashboard selection does not pretend to be a deployment setting.' );
+$saving_admin = 41;
+$second = Nova_Bridge_Suite_Posting_Settings::sanitize( execution_fields( '28' ) + [ 'author_user_id' => 17 ] );
+check( 28 === $second['actor_user_id'] && 17 === $second['author_user_id'], 'A different administrator can change the byline without becoming the execution user.' );
+check( 28 === Nova_Bridge_Suite_Posting_Settings::sanitize( [ 'author_user_id' => 17 ] )['actor_user_id'], 'Partial saves keep the execution account.' );
+check( $saved === Nova_Bridge_Suite_Posting_Settings::sanitize( $pin ) && 'nova_posting_actor_changed' === end( $errors ), 'Stale forms cannot replace a newer choice.' );
+check( $saved === Nova_Bridge_Suite_Posting_Settings::sanitize( execution_fields( '0' ) ), 'Clearing a pin requires confirmation.' );
+$reset = Nova_Bridge_Suite_Posting_Settings::sanitize( execution_fields( '0' ) + [ 'restore_administrator' => '1' ] );
+check( ! isset( $reset['dedicated_actor'] ) && ! isset( $reset['dashboard_actor'] ) && 41 === $reset['actor_user_id'], 'A deliberate reset restores only the saving administrator.' );
+unset( $saving_admin, $users[28] );
+check( ! Nova_Bridge_Suite_Posting_Settings::connection()['enabled'] && str_contains( render_form(), 'selected>Previous account unavailable (#28)' ), 'A removed member blocks delivery and cannot be replaced by the first option.' );
+check( $saved === Nova_Bridge_Suite_Posting_Settings::sanitize( $blank ), 'A revoked member cannot silently be replaced.' );
+$replacement = Nova_Bridge_Suite_Posting_Settings::sanitize( execution_fields( '31' ) );
+check( 31 === $replacement['actor_user_id'] && $replacement['enabled'], 'Another eligible member can be chosen explicitly.' );
+$users[28] = (object) [ 'ID' => 28, 'display_name' => 'NOVA <author>' ];
+unset( $users[31] );
+$saved = $first;
 define( 'NOVA_POSTING_TOKEN', $input['token'] );
 $partial = Nova_Bridge_Suite_Posting_Settings::sanitize( [ 'token' => 'forged', 'webhook_secret' => '' ] );
 check( ! isset( $partial['token'] ) && $partial['webhook_secret'] === $first['webhook_secret'] && $partial['enabled'], 'Partial management keeps unrelated blank password controls unchanged.' );
@@ -211,7 +249,14 @@ check( Nova_Bridge_Suite_Posting_Settings::sanitize( $blank ) === $saved, 'An or
 $restored = Nova_Bridge_Suite_Posting_Settings::sanitize( $blank + [ 'restore_administrator' => '1' ] );
 check( ! isset( $restored['dedicated_actor'] ) && 17 === $restored['actor_user_id'], 'The administrator can explicitly return to default execution after removing the configuration.' );
 $saved = [ 'actor_user_id' => 17 ];
+$pre_config = execution_fields( '28' );
 define( 'NOVA_POSTING_ACTOR_USER_ID', 28 );
+check( Nova_Bridge_Suite_Posting_Settings::sanitize( $pre_config ) === $saved && 'nova_posting_actor_changed' === end( $errors ), 'An old form cannot accidentally authorize a new deployment pin.' );
+check( ! str_contains( render_form(), '[execution_user_id]' ) && str_contains( render_form(), 'id="nova-execution-user" readonly' ), 'Deployment management replaces the editable field.' );
+check( $saved === Nova_Bridge_Suite_Posting_Connection::protect_update( $replacement, $saved ), 'Direct option changes cannot pin an account.' );
+$managed = Nova_Bridge_Suite_Posting_Settings::sanitize( [ 'execution_user_id' => 17, 'dashboard_actor' => true ] + $blank );
+check( 28 === $managed['actor_user_id'] && ! isset( $managed['dashboard_actor'] ), 'Injected form keys cannot override a managed ID or mark it as a local selection.' );
+check( $managed === Nova_Bridge_Suite_Posting_Connection::protect_update( $saved, $managed ), 'Direct option changes cannot remove a pin.' );
 check( ! Nova_Bridge_Suite_Posting_Settings::connection()['enabled'] && str_contains( render_form(), 'authorize execution account #28' ) && str_contains( render_form(), 'value="17" selected' ), 'Configuration alone cannot switch a legacy connection or change the suggested byline.' );
 check( $saved === Nova_Bridge_Suite_Posting_Settings::sanitize( [] ), 'An empty registration is not authorization.' );
 $admin = false;

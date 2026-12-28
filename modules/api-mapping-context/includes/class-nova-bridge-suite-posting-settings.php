@@ -6,7 +6,7 @@ require_once dirname( __DIR__, 2 ) . '/posting-service/includes/class-nova-bridg
 require_once dirname( __DIR__, 2 ) . '/posting-service/includes/class-nova-bridge-suite-connection-layout-sync.php';
 
 final class Nova_Bridge_Suite_Posting_Settings {
-    public const OPTION = 'nova_bridge_posting_connection';
+    public const OPTION = Nova_Bridge_Suite_Posting_Actor::CONNECTION_OPTION;
     private const CONFIG = [ 'base_url' => 'NOVA_POSTING_SERVICE_URL', 'site_id' => 'NOVA_POSTING_SITE_ID', 'token' => 'NOVA_POSTING_TOKEN', 'webhook_secret' => 'NOVA_POSTING_WEBHOOK_SECRET' ];
     private const GROUP = 'nova_bridge_posting_connection_settings';
 
@@ -101,10 +101,10 @@ final class Nova_Bridge_Suite_Posting_Settings {
             $value['base_url'] = $value['site_id'] = $value['token'] = $value['webhook_secret'] = '';
             unset( $value['pending_destination'] );
         }
+        $dedicated = Nova_Bridge_Suite_Posting_Actor::dedicated_id( $value );
         $value['actor_user_id'] = (int) $value['actor_user_id'];
         $value['author_user_id'] = (int) ( $value['author_user_id'] ?? $value['actor_user_id'] );
         // Changing the deployment configuration cannot silently switch the account on a live connection.
-        $dedicated = Nova_Bridge_Suite_Posting_Actor::configured_id();
         if ( null !== $dedicated || ! empty( $value['dedicated_actor'] ) ) {
             if ( empty( $value['dedicated_actor'] ) || $dedicated !== $value['actor_user_id'] || ! Nova_Bridge_Suite_Posting_Actor::dedicated_eligible( $dedicated ) ) {
                 $value['actor_user_id'] = 0;
@@ -129,6 +129,53 @@ final class Nova_Bridge_Suite_Posting_Settings {
             $installed = ( new Nova_Bridge_Suite_Posting_Jobs() )->install();
             if ( true !== $installed ) { add_settings_error( self::OPTION, 'nova_posting_storage', 'Delivery storage could not be initialized. New deliveries remain unavailable.' ); }
         }
+    }
+
+    /** A form opened before a change of execution account must be reloaded before authorizing a save. */
+    private static function execution_state( array $saved ): string {
+        $source = ! empty( $saved['dashboard_actor'] ) ? 'dashboard' : ( ! empty( $saved['dedicated_actor'] ) ? 'managed' : 'default' );
+        return get_current_blog_id() . ':' . $source . ':' . (int) ( $saved['actor_user_id'] ?? 0 ) . ':' . ( Nova_Bridge_Suite_Posting_Actor::configured_id() ?? '-' );
+    }
+
+    /** The author and legacy actor_user_id fields only choose the byline. */
+    private static function select_execution_account( array $old, array $input, array &$next ): bool {
+        $managed = Nova_Bridge_Suite_Posting_Actor::configured_id();
+        $selecting = null === $managed && array_key_exists( 'execution_user_id', $input );
+        if ( ( $selecting || array_key_exists( 'execution_state', $input ) )
+            && ( $input['execution_state'] ?? null ) !== self::execution_state( $old ) ) {
+            add_settings_error( self::OPTION, 'nova_posting_actor_changed', 'The execution account settings changed. Reload the connection and check the account before saving.' );
+            return false;
+        }
+
+        $dedicated = $managed;
+        if ( $selecting ) {
+            $choice = $input['execution_user_id'];
+            if ( ! in_array( $choice, [ '0', 0 ], true ) ) {
+                $dedicated = Nova_Bridge_Suite_Posting_Actor::positive_id( $choice );
+            }
+        } elseif ( null === $managed && ! empty( $old['dashboard_actor'] ) ) {
+            // Partial updates must keep the saved account even when the administrator changes the byline.
+            $dedicated = Nova_Bridge_Suite_Posting_Actor::dedicated_id( $old );
+        }
+        if ( null !== $dedicated ) {
+            if ( ! Nova_Bridge_Suite_Posting_Actor::dedicated_eligible( $dedicated ) ) {
+                add_settings_error( self::OPTION, 'nova_posting_dedicated_actor', 'Choose an active publishing member of this site without administrative privileges.' );
+                return false;
+            }
+            $next['author_user_id'] = $next['author_user_id'] ?? $old['actor_user_id'] ?? 0;
+            $next['actor_user_id'] = $dedicated;
+            $next['dedicated_actor'] = true;
+            if ( null === $managed ) { $next['dashboard_actor'] = true; }
+            else { unset( $next['dashboard_actor'] ); }
+        } elseif ( ! empty( $old['dedicated_actor'] ) || ! empty( $old['dashboard_actor'] ) ) {
+            if ( '1' !== ( $input['restore_administrator'] ?? '' ) ) {
+                add_settings_error( self::OPTION, 'nova_posting_dedicated_actor', 'Choose a dedicated execution account or explicitly confirm the return to administrator permissions under Advanced.' );
+                return false;
+            }
+            unset( $next['dedicated_actor'], $next['dashboard_actor'] );
+            $next['actor_user_id'] = get_current_user_id();
+        }
+        return true;
     }
 
     public static function sanitize( $input ): array {
@@ -196,24 +243,7 @@ final class Nova_Bridge_Suite_Posting_Settings {
             $next['author_user_id'] = Nova_Bridge_Suite_Posting_Actor::default_id();
             $next['actor_user_id'] = get_current_user_id();
         }
-        $dedicated = Nova_Bridge_Suite_Posting_Actor::configured_id();
-        if ( null !== $dedicated ) {
-            if ( ! Nova_Bridge_Suite_Posting_Actor::dedicated_eligible( $dedicated ) ) {
-                add_settings_error( self::OPTION, 'nova_posting_dedicated_actor', 'Configure an active publishing member of this site without administrative privileges.' );
-                return $old;
-            }
-            // Older connections used the execution ID as their implicit byline.
-            $next['author_user_id'] = $next['author_user_id'] ?? $old['actor_user_id'] ?? 0;
-            $next['actor_user_id'] = $dedicated;
-            $next['dedicated_actor'] = true;
-        } elseif ( ! empty( $old['dedicated_actor'] ) ) {
-            if ( '1' !== ( $input['restore_administrator'] ?? '' ) ) {
-                add_settings_error( self::OPTION, 'nova_posting_dedicated_actor', 'Restore the dedicated publishing account or explicitly authorize administrator execution.' );
-                return $old;
-            }
-            unset( $next['dedicated_actor'] );
-            $next['actor_user_id'] = get_current_user_id();
-        }
+        if ( ! self::select_execution_account( $old, $input, $next ) ) { return $old; }
         // The form always posts the textarea, including when the routing checkbox is unchecked.
         if ( array_key_exists( 'url_scope_excluded_paths', $input ) ) {
             $exclusions = Nova_Bridge_Suite_Posting_Url_Scope::exclusions( $input['url_scope_excluded_paths'] );
@@ -352,9 +382,57 @@ JS;
         wp_print_inline_script_tag( $script );
     }
 
+    private static function render_execution_account( array $saved, array $settings, array $users ): void {
+        $managed = Nova_Bridge_Suite_Posting_Actor::configured_id();
+        $id = Nova_Bridge_Suite_Posting_Actor::dedicated_id( $saved );
+        $restricted = null !== $id;
+        $unavailable = $restricted && ! $settings['actor_user_id'];
+        $pin = null !== $managed ? $managed : (int) ( $saved['actor_user_id'] ?? 0 );
+        $state = self::execution_state( $saved );
+        echo '<input type="hidden" name="' . esc_attr( self::OPTION ) . '[execution_state]" value="' . esc_attr( $state ) . '">';
+        echo '<details class="nova-execution-account"' . ( $unavailable ? ' open' : '' ) . '><summary>Advanced · Execution account</summary>';
+        echo '<p id="nova-execution-help">NOVA uses this account’s WordPress permissions for automated deliveries. Finish pending deliveries before changing accounts.</p>';
+        if ( null !== $managed ) {
+            $user = $managed && is_user_member_of_blog( $managed, get_current_blog_id() ) ? get_userdata( $managed ) : false;
+            $name = $user ? $user->display_name . ' (#' . $managed . ')' : ( $managed ? 'Unavailable account #' . $managed : 'Invalid account' );
+            echo '<p><label for="nova-execution-user">Execution account</label><br><input type="text" class="regular-text" id="nova-execution-user" readonly value="' . esc_attr( $name ) . '">';
+            echo '<br><span class="description">Managed by <code>NOVA_POSTING_ACTOR_USER_ID</code> in site configuration.</span></p>';
+        } else {
+            $choices = Nova_Bridge_Suite_Posting_Actor::execution_choices( $users, $restricted ? $pin : 0 );
+            $choice = $unavailable ? -1 : ( $restricted ? $pin : 0 );
+            echo '<p><label for="nova-execution-user">Execution account</label><br><select id="nova-execution-user" aria-describedby="nova-execution-help" name="' . esc_attr( self::OPTION ) . '[execution_user_id]">';
+            echo '<option value="0" ' . selected( 0, $choice, false ) . '>Administrator who saves the connection (default)</option>';
+            if ( $unavailable ) {
+                echo '<option value="" selected>Previous account unavailable' . ( $pin ? ' (#' . $pin . ')' : '' ) . '</option>';
+            }
+            foreach ( $choices as $user_id => $name ) {
+                echo '<option value="' . (int) $user_id . '" ' . selected( $user_id, $choice, false ) . '>' . esc_html( $name . ' (#' . $user_id . ')' ) . '</option>';
+            }
+            $hint = $choices ? 'Choose a publishing member without administrative privileges.' : 'No eligible account found. Add a non-administrative publishing member to this site.';
+            echo '</select><br><span class="description">' . esc_html( $hint ) . '</span></p>';
+            if ( $restricted ) {
+                echo '<p><label><input type="checkbox" name="' . esc_attr( self::OPTION ) . '[restore_administrator]" value="1"> If I choose the default, I confirm that NOVA may use my administrator permissions.</label></p>';
+            }
+        }
+        if ( ! $restricted && $pin ) {
+            echo '<p>Current execution account #' . $pin . '.</p>';
+        } elseif ( $unavailable && null === $managed ) {
+            echo '<p>Delivery disabled. Restore the previous account or choose an execution account and save the connection.</p>';
+        } elseif ( $unavailable && Nova_Bridge_Suite_Posting_Actor::dedicated_eligible( $managed ) ) {
+            echo '<p>Delivery disabled. Save this connection to authorize execution account #' . $managed . '.</p>';
+        } elseif ( $unavailable ) {
+            echo '<p>Delivery disabled. Check NOVA_POSTING_ACTOR_USER_ID, site membership and publishing permissions. The account must not have administrative privileges.</p>';
+        } elseif ( $restricted ) {
+            echo '<p>Dedicated execution account #' . $id . ' is eligible. Individual destinations still check permissions.</p>';
+        }
+        echo '</details>';
+    }
+
     public static function render(): void {
         if ( ! current_user_can( 'manage_options' ) ) { return; }
-        $settings = self::connection();
+        $saved = get_option( self::OPTION, [] );
+        $saved = is_array( $saved ) ? $saved : [];
+        $settings = self::effective_connection( $saved );
         echo '<details class="nova-mapping-advanced nova-connection-form" open><summary>Connection details</summary><p>Use the connection details issued for this website in NOVA site administration. This shared connection is separate from either layout approach.</p>';
         // After the save redirect WordPress already prints these notices on Settings pages.
         if ( empty( $_GET['settings-updated'] ) ) { settings_errors( self::OPTION ); }
@@ -391,8 +469,7 @@ JS;
             } elseif ( $secret ) { echo '<br><span class="description">' . ( ! empty( $settings[ $key ] ) ? 'A credential is configured. Leave blank to keep it.' : 'No credential configured.' ) . '</span>'; }
             echo '</p>';
         }
-        $dedicated = Nova_Bridge_Suite_Posting_Actor::configured_id();
-        $restricted = null !== $dedicated || ! empty( $settings['dedicated_actor'] );
+        $restricted = null !== Nova_Bridge_Suite_Posting_Actor::dedicated_id( $saved );
         $keep_author = $settings['actor_user_selected'] || ( $restricted && $settings['author_user_id'] );
         $users = Nova_Bridge_Suite_Posting_Actor::choices( $keep_author ? $settings['author_user_id'] : 0 );
         // Older releases recorded the last administrator to save, without a user selection.
@@ -404,22 +481,9 @@ JS;
         foreach ( $users as $id => $name ) {
             echo '<option value="' . esc_attr( $id ) . '" ' . selected( $id, $actor, false ) . '>' . esc_html( $name ) . '</option>';
         }
-        $help = $restricted ? 'Choose the byline for newly created content. The execution account is managed separately.' : 'Choose the author for newly created content. Publishing uses the permissions of the administrator who saves this connection.';
+        $help = 'Choose the byline for newly created content. Manage delivery permissions under Advanced.';
         echo '</select><br><span class="description">' . ( $users ? $help : 'Give a user on this site an Author role, then select that account here.' ) . '</span></p>';
-        if ( $restricted ) {
-            if ( null === $dedicated ) {
-                echo '<p>Delivery disabled. Restore the dedicated account in configuration, or confirm the change below.</p>';
-                echo '<p><label><input type="checkbox" name="' . esc_attr( self::OPTION ) . '[restore_administrator]" value="1"> Use my administrator permissions for delivery when I save this connection</label></p>';
-            } elseif ( $settings['actor_user_id'] ) {
-                echo '<p>Dedicated execution account #' . (int) $dedicated . ' is eligible. Individual destinations still check permissions.</p>';
-            } elseif ( Nova_Bridge_Suite_Posting_Actor::dedicated_eligible( $dedicated ) ) {
-                echo '<p>Delivery disabled. Save this connection to authorize execution account #' . (int) $dedicated . '.</p>';
-            } else {
-                echo '<p>Delivery disabled. Check NOVA_POSTING_ACTOR_USER_ID' . ( $dedicated ? ' (#' . (int) $dedicated . ')' : '' ) . ', site membership and publishing permissions. The account must not have administrative privileges.</p>';
-            }
-        } else {
-            echo '<p>' . ( $settings['actor_user_id'] ? 'Current execution account #' . (int) $settings['actor_user_id'] . '. ' : '' ) . 'To restrict delivery permissions, configure <code>NOVA_POSTING_ACTOR_USER_ID</code> for a dedicated publishing member.</p>';
-        }
+        self::render_execution_account( $saved, $settings, $users );
         if ( defined( 'NOVA_POSTING_DRAFT_ONLY' ) && false !== NOVA_POSTING_DRAFT_ONLY ) {
             echo '<p>Draft-only delivery is configured. Live items and destinations without separate drafts are held for review.</p>';
         }

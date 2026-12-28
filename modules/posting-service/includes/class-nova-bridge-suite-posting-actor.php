@@ -4,6 +4,7 @@ defined( 'ABSPATH' ) || exit;
 require_once dirname( __DIR__, 3 ) . '/includes/editorial-post-types.php';
 
 final class Nova_Bridge_Suite_Posting_Actor {
+    public const CONNECTION_OPTION = 'nova_bridge_posting_connection';
     private const BATCH = 250;
 
     private static function content_types(): array {
@@ -44,12 +45,47 @@ final class Nova_Bridge_Suite_Posting_Actor {
             if ( ! array_key_exists( $site, $id ) ) { return null; }
             $id = $id[$site];
         }
+        return self::positive_id( $id );
+    }
+
+    public static function positive_id( $id ): int {
         if ( ! is_int( $id ) && ! is_string( $id ) ) { return 0; }
         return (int) $id > 0 && (string) (int) $id === (string) $id ? (int) $id : 0;
     }
 
+    /** A deployment pin takes precedence. A missing former pin must never turn into a local choice. */
+    public static function dedicated_id( ?array $saved = null ): ?int {
+        $configured = self::configured_id();
+        if ( null !== $configured ) { return $configured; }
+        if ( null === $saved ) {
+            $saved = function_exists( 'get_option' ) ? get_option( self::CONNECTION_OPTION, [] ) : [];
+        }
+        if ( empty( $saved['dedicated_actor'] ) && empty( $saved['dashboard_actor'] ) ) { return null; }
+        if ( empty( $saved['dedicated_actor'] ) || true !== ( $saved['dashboard_actor'] ?? false ) ) { return 0; }
+        return self::positive_id( $saved['actor_user_id'] ?? 0 );
+    }
+
     /** A dedicated actor must belong to this site, even on networks with super administrators. */
     public static function dedicated_eligible( int $id ): bool {
+        return self::can_execute( $id, self::publishing_types() );
+    }
+
+    /** Reuse the author query and resolve the site's publishing types once for the whole list. */
+    public static function execution_choices( array $authors, int $selected ): array {
+        $types = self::publishing_types();
+        $choices = [];
+        foreach ( $authors as $id => $name ) {
+            if ( self::can_execute( $id, $types ) ) { $choices[$id] = $name; }
+        }
+        // A selected member can have a dynamic publishing grant that is absent from the query.
+        if ( $selected > 0 && ! isset( $authors[$selected] ) && self::can_execute( $selected, $types ) ) {
+            $user = get_userdata( $selected );
+            if ( $user ) { $choices[$selected] = $user->display_name; }
+        }
+        return $choices;
+    }
+
+    private static function can_execute( int $id, array $types ): bool {
         if ( $id < 1 || ! is_user_member_of_blog( $id, get_current_blog_id() ) ) { return false; }
         if ( is_multisite() && is_super_admin( $id ) ) { return false; }
         $user = get_userdata( $id );
@@ -63,12 +99,12 @@ final class Nova_Bridge_Suite_Posting_Actor {
         ] as $cap ) {
             if ( user_can( $user, $cap ) ) { return false; }
         }
-        return self::can_post( $user, self::publishing_types() );
+        return self::can_post( $user, $types );
     }
 
     /** A dedicated user must be able to edit a draft attributed to someone else before reserving it. */
     public static function can_reserve( int $author, string $post_type ): bool {
-        $id = self::configured_id();
+        $id = self::dedicated_id();
         if ( null === $id ) { return true; }
         if ( ! $id || get_current_user_id() !== $id ) { return false; }
         if ( $id === $author ) { return true; }

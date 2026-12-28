@@ -15,8 +15,8 @@ final class Nova_Bridge_Suite_Publication_Policy {
     }
 
     public static function requires_draft( string $configured ): bool {
-        return self::draft_only() || ( 'draft' === $configured && defined( 'NOVA_POSTING_ACTOR_USER_ID' )
-            && null !== Nova_Bridge_Suite_Posting_Actor::configured_id() );
+        return self::draft_only() || ( 'draft' === $configured && class_exists( 'Nova_Bridge_Suite_Posting_Actor' )
+            && null !== Nova_Bridge_Suite_Posting_Actor::dedicated_id() );
     }
 
     public static function publication( array $content, string $configured, string $existing_status = '' ): string {

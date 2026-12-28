@@ -305,8 +305,9 @@ final class Nova_Bridge_Suite_Posting_Worker {
     private function actor_id( array $job ): ?int {
         $payload = $job['payload'];
         $actor = (int) ( $payload['context']['actor_user_id'] ?? $payload['actor_user_id'] ?? $this->connection['actor_user_id'] ?? 0 );
-        if ( empty( $this->connection['dedicated_actor'] ) ) { return null === Nova_Bridge_Suite_Posting_Actor::configured_id() ? $actor : null; }
-        if ( $actor !== Nova_Bridge_Suite_Posting_Actor::configured_id() || $actor !== $this->connection['actor_user_id']
+        $dedicated = Nova_Bridge_Suite_Posting_Actor::dedicated_id();
+        if ( empty( $this->connection['dedicated_actor'] ) ) { return null === $dedicated ? $actor : null; }
+        if ( $actor !== $dedicated || $actor !== $this->connection['actor_user_id']
             || ! Nova_Bridge_Suite_Posting_Actor::dedicated_eligible( $actor ) ) { return null; }
         // Plans retain their own execution context. Do not recover, finish or reassign work from another account.
         if ( isset( $payload['plan'] ) && ! isset( $payload['context']['actor_user_id'] ) ) { return null; }

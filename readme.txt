@@ -12,7 +12,7 @@ Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge
 == Changelog ==
 
 = 1.17.0 =
-* Optionally use a dedicated service account for deliveries, independent of the author. Existing connections keep their current execution account until configured.
+* Choose a dedicated publishing member under Advanced in Connection details, independently of the posting author. Site configuration can lock this choice. Existing connections keep their default behavior.
 * Enforce draft-only publishing through site configuration. Dedicated accounts respect local draft settings.
 * Manage credentials and image sources through site configuration. View both delivery URLs on the settings page.
 * Prevent duplicate signed notifications from starting redundant work. Report failed continuation attempts and keep scheduled recovery.

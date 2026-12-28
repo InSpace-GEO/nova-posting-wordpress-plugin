@@ -6,9 +6,15 @@ An administrator configures NOVA. The **Posting author** determines the byline o
 
 1. Pause incoming deliveries in NOVA. Finish or reconcile outstanding work before changing accounts. Record the current execution user and byline.
 2. Choose a local WordPress member without administrative grants. Verify its effective capabilities. Start with an Editor when the site only requires ordinary posts and pages. This role can edit other people's content too. The plugin does not create roles, grant capabilities or limit this account to content created by NOVA.
-3. Configure the local WordPress user ID in the deployment configuration. Replace the sample IDs with values for this environment. On a single site use `define( 'NOVA_POSTING_ACTOR_USER_ID', 42 );`. On WordPress multisite use a map from blog ID to local member ID, such as `define( 'NOVA_POSTING_ACTOR_USER_ID', [ 3 => 42, 7 => 56 ] );`. A scalar on multisite disables delivery. Unlisted sites that never opted in retain their previous behavior.
-4. As an administrator open **Settings → NOVA Settings**, confirm the byline and save the connection. Verify the execution account ID shown in **Connection details**. Defining or changing the ID suspends delivery until an administrator saves the connection. An ordinary later save retains the configured ID.
+3. As an administrator open **Settings → NOVA Settings → NOVA connection → Connection details**. Confirm the byline under **Posting author**. Expand **Advanced · Execution account** and choose the member who should perform automated writes. The default continues to use the administrator who saves the connection.
+4. Click **Save NOVA connection**. Reopen the advanced section to check the execution account ID. A later administrator save keeps the chosen member. If another administrator changes the selection while your form is open, reload it before saving.
 5. Test each destination with the real site configuration before resuming normal delivery. Check new drafts, publication, an update to another author's published item, media, assigned terms, custom fields and the native editor. Confirm the WordPress user during the write separately from the visible byline. Repeat a delivery and confirm a single item with the same ID. Deny a required permission and check that no privileged account takes over. Check for skipped media and retained drafts after failures.
+
+## Enforcing an account in site configuration
+
+Set `NOVA_POSTING_ACTOR_USER_ID` before plugins load to make the execution account read-only in WordPress. For example, on a single site use `define( 'NOVA_POSTING_ACTOR_USER_ID', 42 );`. On multisite supply a map of blog IDs to local member IDs, such as `define( 'NOVA_POSTING_ACTOR_USER_ID', [ 3 => 42, 7 => 56 ] );`. Use the actual IDs for each environment. A scalar on multisite disables delivery. Unlisted blogs can use their own dashboard selection.
+
+Configuration takes precedence over the dashboard. A different configured ID pauses delivery until an administrator confirms it with **Save NOVA connection**. An invalid configured ID keeps delivery disabled. The plugin checks membership and permissions again during delivery.
 
 ## Publication policy
 
@@ -24,4 +30,4 @@ The worker requires create, edit and publish capabilities for at least one suppo
 
 An invalid ID, removal from the site, loss of eligibility or an administrative grant (settings, plugin installation, activation, updates, plugin or theme editing, user management or network management) disables the dedicated account. Retained work under a different account blocks with `dedicated_actor_mismatch`. The plugin preserves that operation and its original identity. Review the existing item and delivery journal before retrying. Do not send a replacement solely to clear a mismatch.
 
-After a dedicated account has been saved, removing its configuration disables delivery. Restore the original ID to resume that configuration. To deliberately return to the default, pause and reconcile work, remove the configuration for the site, confirm administrator execution in **Connection details**, then save. Verify the resulting behavior before resuming. Older plugin versions lack these checks. Review the saved account and pending work before any rollback.
+Removing a confirmed configuration pin pauses delivery. Restore the original configuration or explicitly choose and save a dashboard account. To return to the default, pause and reconcile work, remove the configuration for the site if present, choose **Administrator who saves the connection (default)**, check the confirmation box and save. Verify the resulting behavior before resuming. Older plugin versions lack these checks. Review the saved account and pending work before any rollback.

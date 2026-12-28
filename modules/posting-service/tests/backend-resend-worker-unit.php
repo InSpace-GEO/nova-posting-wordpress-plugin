@@ -3,7 +3,7 @@
 require __DIR__ . '/delivery-unit.php';
 $checks = 0;
 const REPLACEMENT_ATTEMPT = '00000000-0000-4000-8000-000000000099';
-function get_option( $key, $default = false ) { return 'home' === $key ? 'https://native.fixture.invalid' : $default; }
+function get_option( $key, $default = false ) { return 'home' === $key ? 'https://native.fixture.invalid' : ( $GLOBALS['worker_options'][$key] ?? $default ); }
 function home_url( $path = '/' ) { return get_option( 'home' ) . $path; }
 
 foreach ( [ 'publication_failed', 'publication_succeeded' ] as $kind ) {

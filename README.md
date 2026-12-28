@@ -24,9 +24,11 @@ Upgrading preserves the current connection's layouts and approvals. If an earlie
 
 If you paused delivery in WordPress on an earlier version, set the pause in NOVA before upgrading to 1.0.2 if you want it to remain in effect.
 
-WordPress suggests a site member based on published posts, pages and editorial custom posts. Select the byline under **Posting author**. New content uses that account as its author, including an account with the standard Author role. Updates preserve the existing byline. The administrator who saves the selection supplies the execution identity for native writing, with WordPress and provider permission checks applied to that administrator.
+WordPress suggests a site member based on published posts, pages and editorial custom posts. Select the byline under **Posting author**. New content uses that account as its author, including an account with the standard Author role. Updates preserve the existing byline.
 
-The picker suggests accounts with native publishing capabilities and retains an explicitly selected active site member. On an existing connection, an administrator must save the author selection once to authorize separate execution. Already planned deliveries retain their recorded execution and author identities through retries. Deleting an author or revoking the execution account’s required permissions requires attention before new writing.
+By default, the administrator who saves the connection supplies the permissions for automated writing. To use a [dedicated execution account](docs/dedicated-execution-account.md), open **NOVA connection > Connection details > Advanced Â· Execution account**, choose a non-administrative publishing member and click **Save NOVA connection**. When `NOVA_POSTING_ACTOR_USER_ID` is set for this site, the account is read-only and site configuration takes precedence.
+
+Already planned deliveries retain their recorded execution and author identities through retries. Resolve unfinished work before changing accounts.
 
 Under **Layouts**, choose an example, map its fields and save directly from **Content rules** in step 3. Check the sync result on that screen. The posting service selects a template before it adapts the article.
 

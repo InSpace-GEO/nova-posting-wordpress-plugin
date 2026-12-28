@@ -90,9 +90,14 @@ check( ! Actor::dedicated_eligible( 3 ) && ! Actor::dedicated_eligible( 25 ), 'N
 $multisite = true;
 check( ! Actor::dedicated_eligible( 24 ), 'A network administrator who is a local member is still ineligible.' );
 define( 'NOVA_POSTING_ACTOR_USER_ID', [ 5 => '8', 8 => 0, 9 => true, 10 => '8abc', 11 => null, 12 => '9999999999999999999999999', 13 => -8, 14 => 8.0 ] );
+$local = [ 'actor_user_id' => 31, 'dedicated_actor' => true, 'dashboard_actor' => true ];
+check( 8 === Actor::dedicated_id( $local ), 'The deployment pin overrides a local selection on the configured blog.' );
 check( 8 === Actor::configured_id() && Actor::dedicated_eligible( 8 ), 'A network resolves the configured account for this blog.' );
 $blog_id = 6;
+check( 31 === Actor::dedicated_id( $local ), 'An unlisted blog can use its own dashboard selection.' );
+check( 0 === Actor::dedicated_id( [ 'actor_user_id' => 31, 'dedicated_actor' => true ] ), 'A removed deployment pin never becomes a dashboard selection.' );
 check( null === Actor::configured_id() && ! Actor::dedicated_eligible( 8 ), 'An unlisted blog is unchanged and cannot borrow another blog’s member.' );
 foreach ( range( 8, 14 ) as $blog_id ) { check( 0 === Actor::configured_id(), 'Invalid configured IDs disable the selected site.' ); }
+check( 0 === Actor::dedicated_id( $local ), 'Malformed deployment pins cannot fall back to a dashboard selection.' );
 $users = []; $count_queries = []; check( Actor::default_id() === 0 && ! $count_queries, 'No eligible users yields no actor.' );
 echo "PASS posting user eligibility and default selection\n";
