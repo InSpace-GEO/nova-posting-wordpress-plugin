@@ -306,7 +306,8 @@ check( is_wp_error( Nova_Bridge_Suite_Rule_Writer::plan( $different, config( $p 
 $next_plan = result( Nova_Bridge_Suite_Rule_Writer::plan( $revision, config( $p ), [ 'operation_id' => op( 413 ) ] ) );
 $posts[10]->post_status = 'publish'; $before = $meta;
 check( is_wp_error( Nova_Bridge_Suite_Rule_Writer::apply( $next_plan, op( 413 ) ) ) && $before === $meta && 1 === $native_saves, 'A page published after planning cannot receive a draft update.' );
-check( is_wp_error( Nova_Bridge_Suite_Rule_Writer::plan( $revision, config( $p ), [ 'operation_id' => op( 414 ) ] ) ) && 'publish' === get_post_status( 10 ) && 'Article' === $posts[10]->post_title, 'Draft intent rejects an existing live target and leaves its title and status intact.' );
+$live_plan = result( Nova_Bridge_Suite_Rule_Writer::plan( $revision, config( $p ), [ 'operation_id' => op( 414 ) ] ) );
+check( 'publish' === $live_plan['desired_status'] && 'publish' === get_post_status( 10 ), 'Draft delivery to an already published page plans an in-place live update.' );
 $posts[10]->post_status = 'draft'; $revision['publication_status'] = 'publish';
 $promotion = result( Nova_Bridge_Suite_Rule_Writer::plan( $revision, config( $p ), [ 'operation_id' => op( 415 ) ] ) );
 $updated = result( Nova_Bridge_Suite_Rule_Writer::apply( $promotion, op( 415 ) ) );

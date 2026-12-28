@@ -38,21 +38,11 @@ foreach ( [ 'draft', 'publish' ] as $requested ) {
     $id = $result['post_id'];
     [ $update, $configuration ] = fixture( 'core', 'page', '502', 'publish' );
     $update['publication_status'] = 'draft';
-    if ( 'publish' === $requested ) {
-        $before = clone get_post( $id );
-        $before_meta = get_post_meta( $id );
-        $before_writes = [ $inserts, $saves, $publishes ];
-        $policy = Writer::policy( $update, $configuration );
-        $plan = Writer::plan( $update, $configuration, [ 'operation_id' => op( 802 ) ] );
-        foreach ( [ $policy, $plan ] as $blocked ) {
-            check( is_wp_error( $blocked ) && 'nova_layout_writer_publication' === $blocked->get_error_code(), 'A draft for a live page is refused during routing and direct planning.' );
-        }
-        check( $before == get_post( $id ) && $before_meta === get_post_meta( $id ) && $before_writes === [ $inserts, $saves, $publishes ], 'Refusal leaves the live body, status and metadata untouched and creates no copy.' );
-    } else {
-        $plan = ok( Writer::plan( $update, $configuration, [ 'operation_id' => op( 802 ) ] ) );
-        $updated = ok( Writer::apply( $plan, op( 802 ) ) );
-        check( $id === $updated['post_id'] && 'draft' === get_post_status( $id ) && '<p>Mapped 502</p>' === get_post( $id )->post_content, 'A draft delivery updates an existing draft in place.' );
-    }
+    $policy = ok( Writer::policy( $update, $configuration ) );
+    check( $requested === $policy['routing']['publication'], 'Draft delivery preserves the current publication state.' );
+    $plan = ok( Writer::plan( $update, $configuration, [ 'operation_id' => op( 802 ) ] ) );
+    $updated = ok( Writer::apply( $plan, op( 802 ) ) );
+    check( $id === $updated['post_id'] && $requested === get_post_status( $id ) && '<p>Mapped 502</p>' === get_post( $id )->post_content && 1 === $inserts, 'Draft delivery updates the same page in place without changing visibility.' );
     [ $update, $configuration ] = fixture( 'core', 'page', '503', 'draft' );
     $update['publication_status'] = 'publish';
     $plan = ok( Writer::plan( $update, $configuration, [ 'operation_id' => op( 804 ) ] ) );
@@ -81,7 +71,7 @@ reset_native();
 check( 'preserve' === Policy::publication( [], 'preserve', 'publish' ), 'An absent status preserves the existing mapping behavior.' );
 foreach ( [ '', 'draft', 'publish', 'private', 'pending', 'future' ] as $existing ) {
     $expected = in_array( $existing, [ '', 'draft' ], true ) ? 'draft' : 'unsupported';
-    check( $expected === Policy::publication( [ 'publication_status' => 'draft' ], 'publish', $existing ), 'A draft request may only create or update a draft.' );
+    check( ( 'publish' === $existing ? 'publish' : $expected ) === Policy::publication( [ 'publication_status' => 'draft' ], 'publish', $existing ), 'Only a published target may stay live on a draft request.' );
     foreach ( [ [], [ 'publication_status' => 'draft' ], [ 'publication_status' => 'publish' ] ] as $request ) {
         $request['url'] = '/lorem-ipsum-demo-service/';
         check( $expected === Policy::publication( $request, 'publish', $existing ), 'A demo delivery may only create or update a draft.' );

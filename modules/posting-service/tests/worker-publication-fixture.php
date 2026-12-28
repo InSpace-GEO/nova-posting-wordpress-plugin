@@ -56,7 +56,17 @@ function check_rejected_publication( array $connection, string $requested, strin
 
 function check_worker_publication( array $connection ): void {
     $original_server = $GLOBALS['server'];
-    foreach ( [ 'publish', 'future', 'pending', 'private' ] as $existing ) {
+    [ $job, $store, $server, $worker ] = publication_worker_fixture( $connection, 'draft', 'publish' );
+    $result = $worker->process( $job );
+    $receipt = json_decode( $server->posts[1], true );
+    delivery_check( 'complete' === $result['state'] && 'publication_succeeded' === $receipt['kind'] && 'publish' === $receipt['publication']['cms_status']
+        && 1 === Contract_Test_Writer::$apply && 77 === Contract_Test_Writer::$context['live_update_id'], 'Report an approved live update as published.' );
+    $history = array_column( array_reverse( $store->history ), null, 'phase' );
+    Contract_Test_Writer::reset();
+    Contract_Test_Writer::$status = 'draft';
+    $blocked = $worker->process( delivery_resume( $history['applying'] ) );
+    delivery_check( 'publication_intent_mismatch' === $blocked['last_error'] && ! Contract_Test_Writer::$apply && ! Contract_Test_Writer::$recover, 'Never republish a page taken offline before retry.' );
+    foreach ( [ 'future', 'pending', 'private' ] as $existing ) {
         check_rejected_publication( $connection, 'draft', $existing );
     }
     foreach ( [ 'applying' => 0, 'committed' => 1 ] as $phase => $writes ) {

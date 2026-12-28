@@ -331,6 +331,15 @@ final class Nova_Bridge_Suite_Posting_Worker {
         $draft = Nova_Bridge_Suite_Publication_Policy::requires_draft( $content )
             || ( $native && Nova_Bridge_Suite_Publication_Policy::test_url( $content['url'] ?? null ) );
         if ( ! $draft && ( ! $native || 'publish' !== $requested ) ) { return null; }
+        $context = $payload['context'] ?? [];
+        $live = $context['live_update_id'] ?? 0;
+        if ( $native && $live && 'draft' === $requested && 'update' === ( $context['operation'] ?? null )
+            && $live === ( $context['target_post_id'] ?? 0 )
+            && 'publish' === Nova_Bridge_Suite_Publication_Policy::publication( $content, 'draft', 'publish' ) ) {
+            if ( $refresh && function_exists( 'wp_cache_delete' ) ) { wp_cache_delete( $live, 'posts' ); }
+            if ( 'publish' !== get_post_status( $live ) ) { return 'publication_intent_mismatch'; }
+            $draft = false;
+        }
         $expected = $draft ? 'draft' : 'publish';
         $plan = $payload['plan'];
         if ( ! $native || $expected !== ( $payload['context']['desired_status'] ?? null )
@@ -595,6 +604,10 @@ final class Nova_Bridge_Suite_Posting_Worker {
                 if ( ! in_array( $publication, [ 'preserve', 'publish', 'draft' ], true ) || ( $static_term && 'publish' !== $publication ) ) { return $this->native_failure( $job, $snapshot, 'publication_policy_unavailable', [ 'no_native_commit' => true ] ); }
                 $desired = 'preserve' === $publication ? ( 'create' === $operation ? 'draft' : get_post_status( $target ) ) : $publication;
                 $context = [ 'site_id' => $job['site_id'], 'delivery_id' => $snapshot['id'], 'content_id' => $snapshot['content_item_id'], 'content_item_id' => $snapshot['content_item_id'], 'content_item_version_id' => $snapshot['content_item_version_id'], 'url_id' => $snapshot['url_id'], 'version' => $snapshot['version_number'], 'operation_id' => $job['operation_id'], 'business_result_id' => $job['operation_id'], 'target_post_id' => $target, 'operation' => $operation, 'desired_status' => $desired, 'actor_user_id' => $actor, 'author_user_id' => $this->author_id( $job ), 'attempt_id' => $fetched['attempt_id'], 'source_sha256' => $snapshot['source_sha256'], 'snapshot_sha256' => hash( 'sha256', $fetched['snapshot_raw'] ), 'delivery_etag' => $fetched['delivery_etag'], 'language' => $snapshot['language'] ];
+                // Only a target already live at routing may receive this exception on retries.
+                if ( 'update' === $operation && 'draft' === ( $snapshot['publication_status'] ?? null ) && 'publish' === $desired && ! $static_term && ! $shared_translation ) {
+                    $context['live_update_id'] = $target;
+                }
                 $job = $this->save_payload( $job, [ 'configuration' => $configuration, 'selected_policy' => $selected, 'context' => $context, 'native_writer' => $writer_name ], 'received' );
                 if ( is_wp_error( $job ) ) { return $job; }
                 $plan = $this->prepare( $writer_name, [ $this->writer, 'plan' ], $snapshot, $configuration, $context );

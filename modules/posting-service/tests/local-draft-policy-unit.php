@@ -12,7 +12,7 @@ foreach ( [ 'publish', 'preserve', 'draft' ] as $configured ) {
     check( $configured === Policy::publication( [], $configured ), 'A legacy delivery still uses the mapping default with a dedicated account.' );
     foreach ( [ '', 'draft', 'publish' ] as $existing ) {
         check( 'publish' === Policy::publication( $publish, $configured, $existing ), 'A dedicated account honors NOVA publication over the mapping default.' );
-        $expected = 'publish' === $existing ? 'unsupported' : 'draft';
+        $expected = 'publish' === $existing ? 'publish' : 'draft';
         check( $expected === Policy::publication( [ 'publication_status' => 'draft' ], $configured, $existing ), 'Draft safety is independent of the mapping and execution account.' );
     }
 }

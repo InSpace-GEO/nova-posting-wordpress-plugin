@@ -28,7 +28,7 @@ $fixture = nova_writer_fixture(); $plan = plan_fixture( $fixture );
 $live = $fixture;
 $live['snapshot']['post']['post_status'] = 'publish';
 $live['content']['publication_status'] = 'draft';
-rejects( 'publication', static function () use ( $live ) { plan_fixture( $live ); } );
+check( 'publish' === plan_fixture( $live )['desired_status'], 'A draft delivery updates an already published mapped page in place.' );
 $live['content']['publication_status'] = 'publish';
 $live['configuration']['local']['routing']['publication'] = 'draft';
 nova_writer_fixture_refresh( $live );

@@ -39,7 +39,11 @@ foreach ( [ '/frozen-status/', '/lorem-ipsum-demo-service/' ] as $path ) {
     $content['publication_status'] = 'draft';
     $before = clone $posts[$saved['post_id']];
     $plan = Nova_Bridge_Suite_Stored_Layout_Writer::plan( $content, $configuration, [ 'operation_id' => op( 451 ) ] );
-    check( is_wp_error( $plan ) && $before == get_post( $saved['post_id'] ) && $inserts === 1, 'Draft deliveries cannot edit a published ordinary or demo page.' );
+    if ( '/frozen-status/' === $path ) {
+        check( 'publish' === ok( $plan )['desired_status'], 'A live ordinary page stays published.' );
+    } else {
+        check( is_wp_error( $plan ) && $before == get_post( $saved['post_id'] ) && $inserts === 1, 'A draft cannot edit a published demo page.' );
+    }
 }
 require_once dirname( __DIR__ ) . '/includes/class-nova-bridge-suite-translation-writer.php';
 $test_content = [ 'url' => '/lorem-ipsum-demo-category/' ];

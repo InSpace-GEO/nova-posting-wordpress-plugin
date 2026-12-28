@@ -22,10 +22,10 @@ NOVA sends `publication_status` with the delivery. The same rules apply to the d
 
 | NOVA requests | New item | Existing draft | Published page |
 |---|---|---|---|
-| `draft` | Create a draft | Update the draft | Report a failure and leave the live page unchanged |
+| `draft` | Create a draft | Update the draft | Update the live page in place if authorized |
 | `publish` | Publish if authorized | Publish if authorized | Update the live page if authorized |
 
-No separate draft revision is created for a live page. Draft requests also fail for scheduled, pending or private posts, categories and shared translations without an independent draft state. Reserved application demo URLs for native posts continue to create drafts. HALO protection for existing drafts can refuse publication.
+Changes to an already published page are immediately public, even for a draft delivery. No separate copy is created. A draft planned before an editor publishes the page cannot use this exception. Draft requests fail for scheduled, pending or private posts, categories and shared translations without an independent draft state. Reserved application demo URLs for native posts continue to create drafts. HALO protection for existing drafts can refuse publication.
 
 To prohibit live changes across a site, define `NOVA_POSTING_DRAFT_ONLY` as boolean `true` before the plugin loads. Explicit publish requests then fail before writing. Older requests without a status can create or update drafts only. This restriction applies to NOVA deliveries. It does not change the member's WordPress role.
 

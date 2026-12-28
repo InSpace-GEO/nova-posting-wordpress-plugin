@@ -38,7 +38,8 @@ foreach ( [ 'service_page', 'blog' ] as $type ) {
     $posts[$id]->post_status = 'publish';
     $before = clone $posts[$id]; $fields = $meta;
     check( is_wp_error( Nova_Bridge_Suite_Owned_CPT_Writer::apply( $pending, uuid( 402 ) ) ), 'Refuse an update when an editor has published the draft.' );
-    check( is_wp_error( Nova_Bridge_Suite_Owned_CPT_Writer::plan( $update, $config, [ 'operation_id' => uuid( 403 ) ] ) ), 'Reject a new draft request on a published item.' );
+    $live = ok( Nova_Bridge_Suite_Owned_CPT_Writer::plan( $update, $config, [ 'operation_id' => uuid( 403 ) ] ) );
+    check( 'publish' === $live['desired_status'], 'A fresh draft request preserves live custom post visibility.' );
     check( $before == get_post( $id ) && $fields === $meta && 1 === $saves && 1 === $inserts, 'Live content and custom fields remain untouched.' );
 }
 foreach(['service_page','blog'] as $type){

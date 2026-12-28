@@ -30,7 +30,10 @@ final class Nova_Bridge_Suite_Publication_Policy {
         $requested = $explicit ? $content['publication_status'] : $configured;
         if ( $explicit && ! in_array( $requested, [ 'draft', 'publish' ], true ) ) { return 'unsupported'; }
         if ( $explicit && 'publish' === $requested && self::draft_only() ) { return 'unsupported'; }
-        // A live post has no separate draft body. Neither editing it in place nor taking it offline is a draft.
+        // Explicit draft updates preserve an already published native target.
+        if ( $explicit && 'draft' === $requested && 'publish' === $existing_status && ! self::draft_only() && ! self::test_url( $content['url'] ?? null ) ) {
+            return 'publish';
+        }
         if ( 'draft' === $requested || self::draft_only() || self::test_url( $content['url'] ?? null ) ) {
             return '' === $existing_status || 'draft' === $existing_status ? 'draft' : 'unsupported';
         }
