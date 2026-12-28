@@ -219,7 +219,7 @@ final class Nova_Bridge_Suite_Posting_Worker {
         if ( 410 === $status ) {
             // Gone is terminal authority, not a reason to replay an old receipt.
             // Keep native plans/results and exact pending bytes as audit evidence.
-            return $this->save_payload( $job, [ 'retired' => [ 'reason' => 'remote_gone', 'attempt_id' => $job['payload']['attempt_id'] ?? null ] ], 'superseded', [ 'state' => 'complete', 'next_attempt' => 0, 'last_error' => 'delivery_superseded' ] );
+            return $this->save_payload( $job, [ 'retired' => [ 'reason' => 'remote_gone', 'phase' => $job['phase'], 'attempt_id' => $job['payload']['attempt_id'] ?? null ] ], 'superseded', [ 'state' => 'complete', 'next_attempt' => 0, 'last_error' => 'delivery_superseded' ] );
         }
         if ( in_array( $status, [ 409, 412 ], true ) ) { return $this->block( $job, 'remote_identity_conflict' ); }
         if ( 404 === $status || 429 === $status || $status >= 500 || 'nova_posting_transport' === $error->get_error_code() ) {
@@ -381,6 +381,17 @@ final class Nova_Bridge_Suite_Posting_Worker {
         return in_array( $mode, [ 'stored_layout_v3', 'owned_cpt_v3', 'dictionary_translation' ], true );
     }
 
+    /** The journal transitions to applying before any native call. A 410 may already have replaced the phase. */
+    private static function unstarted_plan( array $job ): bool {
+        $payload = $job['payload'];
+        $phase = $job['phase'] ?? '';
+        if ( 'superseded' === $phase ) { $phase = $payload['retired']['phase'] ?? ''; }
+        return 'planned' === $phase
+            && ! array_intersect( [ 'result', 'attempt_resume_phase', 'prior_attempts', 'native_absence_proof', 'native_error_detail', 'failure_code' ], array_keys( $payload ) )
+            && ! array_diff( array_keys( $payload['events'] ?? [] ), [ 'received_complete' ] )
+            && 'received_complete' === ( $payload['pending_event']['kind'] ?? 'received_complete' );
+    }
+
     private function reconcile_predecessors( array $job, array $snapshot ) {
         if ( ! method_exists( $this->jobs, 'predecessors' ) ) { return true; }
         $older = $this->jobs->predecessors( $job, $snapshot );
@@ -395,7 +406,7 @@ final class Nova_Bridge_Suite_Posting_Worker {
                 return $this->retry( $job, 'previous_delivery_not_retired' );
             }
             $evidence = [ 'no_native_commit' => true ];
-            if ( isset( $previous['payload']['plan'] ) ) {
+            if ( isset( $previous['payload']['plan'] ) && ! self::unstarted_plan( $previous ) ) {
                 $writer = $this->default_dispatch ? ( self::WRITERS[$previous['payload']['native_writer'] ?? ''] ?? null ) : $this->initial_writer;
                 if ( ! is_callable( [ $writer, 'recover' ] ) ) { return $this->block( $job, 'previous_writer_unavailable' ); }
                 $method = is_callable( [ $writer, 'supersede' ] ) ? 'supersede' : 'recover';
