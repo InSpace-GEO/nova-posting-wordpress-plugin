@@ -23,7 +23,11 @@ If a recovery event is more than one minute overdue, the plugin can use two exis
 
 A regular administrator visit or WP-CLI process can also recover an event more than three minutes overdue. Maintenance requests can recheck missing follow-ups. Recovery uses the normal connection lock and checks the journal before queuing one due batch at shutdown. Future retries and leases keep their deadlines. Suspended discovery still needs explicit recovery.
 
-These requests depend on activity at the site. Keep WP-Cron or an external scheduler running for unattended delivery, especially when HTTPS loopbacks fail.
+### Upgrading to 1.17.0
+
+Ordinary frontend requests no longer run NOVA delivery checks or synchronize Blog and Service templates directly. Keep WP-Cron running for unattended delivery. On low-traffic sites or when `DISABLE_WP_CRON` is enabled, have the host run `wp cron event run --due-now` regularly from the WordPress directory for the correct site. Incoming notifications and administrator activity may start processing, but unfinished batches can stall if HTTPS continuations fail and no scheduler runs.
+
+On staging, send more than three items and confirm the last item completes without opening wp-admin. Repeat with HTTPS loopbacks unavailable and verify that scheduled events finish the batch.
 
 ## Checking follow-up requests
 

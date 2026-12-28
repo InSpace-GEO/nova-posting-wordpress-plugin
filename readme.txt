@@ -9,6 +9,10 @@ Map existing layouts and publish NOVA deliveries to WordPress. Includes optional
 == Installation ==
 Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge Suite before activating the new plugin. Open Settings > NOVA Settings to configure layouts, the connection and optional modules.
 
+== Upgrading to 1.17.0 ==
+
+For unattended delivery, keep WP-Cron running. If traffic is low or DISABLE_WP_CRON is enabled, schedule a recurring job such as wp cron event run --due-now for this site. Ordinary page views no longer run NOVA delivery checks directly. Without scheduled events, unfinished batches can stall when HTTPS continuations fail.
+
 == Changelog ==
 
 = 1.17.0 =
