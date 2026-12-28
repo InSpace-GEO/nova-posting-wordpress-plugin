@@ -29,11 +29,23 @@ Changes to an already published page are immediately public, even for a draft de
 
 To prohibit live changes across a site, define `NOVA_POSTING_DRAFT_ONLY` as boolean `true` before the plugin loads. Explicit publish requests then fail before writing. Older requests without a status can create or update drafts only. This restriction applies to NOVA deliveries. It does not change the member's WordPress role.
 
-Before upgrading, finish or reconcile work already in progress. Review optional Elementor content rules for unmapped deliveries. A first delivery with an explicit publish request can now go live after verification. Without a status those rules continue to create drafts and preserve the status on later updates. Check old plans held for a status mismatch before resending. Test draft creation, draft updates, publication and refusal of a draft on a live target in each environment.
+Before upgrading, finish or reconcile work already in progress. Review optional Elementor content rules for unmapped deliveries. A first delivery with an explicit publish request can now go live after verification. Without a status those rules continue to create drafts and preserve the status on later updates. Check old plans held for a status mismatch before resending. Test draft creation, draft updates, publication and updates to live pages in each environment.
+
+## Accounts without publishing rights
+
+Set `define( 'NOVA_POSTING_DRAFT_ONLY', true );` in wp-config.php before plugins load. Select a dedicated member who can create and edit the relevant content type. Use the same member as Posting author unless the account can edit other authors' content. A Contributor can be suitable for basic text posts. Pages, uploads and custom fields can require additional permissions.
+
+This setting applies to every delivery on the site, including updates to existing live URLs. Publish requests fail. Removing the setting makes a member without publishing rights ineligible and pauses delivery until the account or configuration is corrected. Review previously selected accounts before upgrading a site that already enforces draft-only delivery. An account paused solely for missing publish rights may now resume drafting.
+
+## WooCommerce product categories
+
+On a publishing site, give the execution account the capabilities registered for managing and editing `product_cat` terms, typically `manage_product_terms` and `edit_product_terms`. The plugin grants nothing automatically. The member must also pass the ordinary publishing account checks. Check permission for the specific term and mapped fields. WordPress setup, mapping approval and the manual term API still require `manage_options`. The exception is limited to automated product category delivery. Product tags and other taxonomies retain their previous requirements.
+
+Protected metadata such as mapped SEOPress fields may require separate field-level authorization. Verify the approved fields with the selected member on a test site. Avoid granting blanket metadata or settings permissions.
 
 ## Limits and recovery
 
-The worker requires create, edit and publish capabilities for at least one supported editorial post type, including for a draft delivery. Individual post types, existing items, builders, fields and translation providers apply further checks. A successful eligibility check cannot guarantee a complete publication. The static WooCommerce category writer requires `manage_options`, and TranslatePress may require it too. Exclude incompatible operations from dedicated delivery.
+By default the worker requires create, edit and publish capabilities for at least one supported editorial post type. The dedicated draft-only exception above requires an explicit boolean true. Individual post types, existing items, builders, fields and translation providers apply further checks. TranslatePress may require `manage_options`. Test each integration with the selected account.
 
 An invalid ID, removal from the site, loss of eligibility or an administrative grant (settings, plugin installation, activation, updates, plugin or theme editing, user management or network management) disables the dedicated account. Retained work under a different account blocks with `dedicated_actor_mismatch`. The plugin preserves that operation and its original identity. Review the existing item and delivery journal before retrying. Do not send a replacement solely to clear a mismatch.
 

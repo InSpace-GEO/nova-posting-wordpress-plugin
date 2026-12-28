@@ -18,12 +18,17 @@ final class Nova_Bridge_Suite_Posting_Actor {
         } );
     }
 
-    private static function can_post( $user, array $types ): bool {
+    /** Only an explicit site-wide veto may relax the dedicated account's publishing requirement. */
+    public static function draft_accounts(): bool {
+        return defined( 'NOVA_POSTING_DRAFT_ONLY' ) && true === NOVA_POSTING_DRAFT_ONLY;
+    }
+
+    private static function can_post( $user, array $types, bool $draft = false ): bool {
         if ( ! empty( $user->spam ) || ! empty( $user->deleted ) ) { return false; }
         foreach ( $types as $type ) {
             $caps = $type->cap;
             if ( user_can( $user, $caps->create_posts ?? $caps->edit_posts )
-                && user_can( $user, $caps->edit_posts ) && user_can( $user, $caps->publish_posts ) ) { return true; }
+                && user_can( $user, $caps->edit_posts ) && ( $draft || user_can( $user, $caps->publish_posts ) ) ) { return true; }
         }
         return false;
     }
@@ -32,6 +37,7 @@ final class Nova_Bridge_Suite_Posting_Actor {
         if ( $id < 1 ) { return false; }
         $user = get_userdata( $id );
         if ( ! $user || ( ! is_user_member_of_blog( $id, get_current_blog_id() ) && ! user_can( $user, 'manage_options' ) ) ) { return false; }
+        if ( self::draft_accounts() && $id === self::dedicated_id() ) { return self::dedicated_eligible( $id ); }
         return self::can_post( $user, self::publishing_types() );
     }
 
@@ -99,7 +105,7 @@ final class Nova_Bridge_Suite_Posting_Actor {
         ] as $cap ) {
             if ( user_can( $user, $cap ) ) { return false; }
         }
-        return self::can_post( $user, $types );
+        return self::can_post( $user, $types, self::draft_accounts() );
     }
 
     /** A dedicated user must be able to edit a draft attributed to someone else before reserving it. */
@@ -127,16 +133,19 @@ final class Nova_Bridge_Suite_Posting_Actor {
     }
 
     /** Find site members with a role or direct publishing grant, then verify effective permissions. */
-    public static function choices( int $selected = 0 ): array {
+    public static function choices( int $selected = 0, bool $include_drafts = false ): array {
         $choices = [];
         $types = self::publishing_types();
         if ( ! $types ) { return []; }
-        $caps = array_values( array_unique( array_map( static function ( $type ) { return $type->cap->publish_posts; }, $types ) ) );
+        $draft = $include_drafts && self::draft_accounts();
+        $caps = array_values( array_unique( array_map( static function ( $type ) use ( $draft ) {
+            return $draft ? $type->cap->edit_posts : $type->cap->publish_posts;
+        }, $types ) ) );
         $site = get_current_blog_id();
         for ( $offset = 0; ; $offset += self::BATCH ) {
             $users = get_users( [ 'blog_id' => $site, 'capability__in' => $caps, 'fields' => 'all', 'number' => self::BATCH, 'offset' => $offset, 'orderby' => 'ID', 'order' => 'ASC' ] );
             foreach ( $users as $user ) {
-                if ( self::can_post( $user, $types ) ) { $choices[ (int) $user->ID ] = $user->display_name; }
+                if ( self::can_post( $user, $types, $draft ) ) { $choices[ (int) $user->ID ] = $user->display_name; }
             }
             if ( count( $users ) < self::BATCH ) { break; }
         }

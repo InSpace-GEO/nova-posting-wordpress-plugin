@@ -99,5 +99,14 @@ check( 0 === Actor::dedicated_id( [ 'actor_user_id' => 31, 'dedicated_actor' => 
 check( null === Actor::configured_id() && ! Actor::dedicated_eligible( 8 ), 'An unlisted blog is unchanged and cannot borrow another blog’s member.' );
 foreach ( range( 8, 14 ) as $blog_id ) { check( 0 === Actor::configured_id(), 'Invalid configured IDs disable the selected site.' ); }
 check( 0 === Actor::dedicated_id( $local ), 'Malformed deployment pins cannot fall back to a dashboard selection.' );
+$blog_id = 5;
+$users[8]->caps = [ 'edit_page', 'create_page' ];
+check( ! Actor::dedicated_eligible( 8 ) && ! isset( Actor::choices( 0, true )[8] ), 'Losing publish permission pauses ordinary delivery.' );
+define( 'NOVA_POSTING_DRAFT_ONLY', true );
+$writers = Actor::execution_choices( Actor::choices( 0, true ), 0 );
+check( isset( $writers[8], $writers[11] ) && ! isset( $writers[12] ), 'The draft-only picker includes creators of posts and pages, excluding edit-only accounts.' );
+check( ! isset( Actor::choices()[8] ) && Actor::eligible( 8 ) && ! Actor::eligible( 11 ), 'Only the chosen dedicated writer can execute without publishing. Publisher suggestions stay unchanged.' );
+$users[8]->caps[] = 'manage_options';
+check( ! Actor::dedicated_eligible( 8 ) && ! Actor::eligible( 8 ), 'An administrative grant invalidates even a draft-only dedicated account.' );
 $users = []; $count_queries = []; check( Actor::default_id() === 0 && ! $count_queries, 'No eligible users yields no actor.' );
 echo "PASS posting user eligibility and default selection\n";

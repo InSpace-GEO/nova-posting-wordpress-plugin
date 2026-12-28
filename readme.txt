@@ -12,6 +12,8 @@ Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge
 == Changelog ==
 
 = 1.17.0 =
+* Sites enforcing draft-only delivery can select a dedicated writer without publishing rights. Ordinary publishing sites retain the existing account checks.
+* Automated WooCommerce product category delivery can use the registered taxonomy permissions without settings access. Manual administration remains restricted.
 * Choose a dedicated publishing member under Advanced in Connection details, independently of the posting author. Site configuration can lock this choice. Existing connections keep their default behavior.
 * Use the status requested by NOVA with any execution account. Mapping defaults apply to deliveries without a status. An explicit publish request can now publish an unmapped Elementor article on its first delivery when local content rules are enabled.
 * Draft deliveries update already published native pages in place and keep them public. Shared translations and categories without a separate draft reject draft requests. Explicit publication requests on a draft-only site fail before writing.

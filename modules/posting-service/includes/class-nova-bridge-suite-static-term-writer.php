@@ -15,7 +15,10 @@ final class Nova_Bridge_Suite_Static_Term_Writer {
     }
     private static function capability( string $taxonomy_name = 'product_cat' ) {
         $taxonomy = get_taxonomy( $taxonomy_name );
-        return $taxonomy && current_user_can( 'manage_options' ) && current_user_can( $taxonomy->cap->manage_terms ) && current_user_can( $taxonomy->cap->edit_terms ) ? true : self::error( 'permission', 'The configured actor cannot create product categories.' );
+        return $taxonomy && ( 'product_cat' === $taxonomy_name || current_user_can( 'manage_options' ) )
+            && ! empty( $taxonomy->cap->manage_terms ) && ! empty( $taxonomy->cap->edit_terms )
+            && current_user_can( $taxonomy->cap->manage_terms ) && current_user_can( $taxonomy->cap->edit_terms )
+            ? true : self::error( 'permission', 'The configured actor cannot manage and edit this taxonomy.' );
     }
 
     public static function plan( array $snapshot, array $configuration, array $context ) {
@@ -131,6 +134,7 @@ final class Nova_Bridge_Suite_Static_Term_Writer {
         $taxonomy = self::taxonomy( $plan );
         $valid = self::validate_plan( $plan, $operation ); if ( is_wp_error( $valid ) ) { return $valid; }
         if ( ! empty( $plan['target_id'] ) ) {
+            $capability = self::capability( $taxonomy ); if ( is_wp_error( $capability ) ) { return $capability; }
             return Nova_Bridge_Suite_Term_Content::with_language( $taxonomy, $plan['target_id'], static function () use ( $plan, $operation ) {
                 return self::update_category( $plan, $operation );
             } );
