@@ -1,5 +1,5 @@
 <?php
-/** Account selection does not set publication policy. A site may explicitly veto live writes. */
+/** Account selection does not set publication policy. */
 require __DIR__ . '/publication-status-unit.php';
 use Nova_Bridge_Suite_Publication_Policy as Policy;
 use Nova_Bridge_Suite_Stored_Layout_Writer as Writer;
@@ -23,24 +23,19 @@ $plan = ok( Writer::plan( $content, $configuration, [ 'operation_id' => op( 879 
 $result = ok( Writer::apply( $plan, op( 879 ) ) );
 check( 'publish' === $result['cms_post_status'] && 'publish' === get_post_status( $result['post_id'] ), 'A dedicated account publishes a page even when its mapping defaults to draft.' );
 
-define( 'NOVA_POSTING_DRAFT_ONLY', true );
-foreach ( [ 'publish', 'preserve', 'draft' ] as $configured ) {
-    foreach ( [ $publish, [ 'publication_status' => 'draft' ], [] ] as $request ) {
-        $expected = $publish === $request ? 'unsupported' : 'draft';
-        check( $expected === Policy::publication( $request, $configured ) && $expected === Policy::publication( $request, $configured, 'draft' ), 'A draft-only site refuses publish requests and accepts draft and legacy deliveries as drafts.' );
-        foreach ( [ 'publish', 'future', 'private', 'pending' ] as $live ) {
-            check( 'unsupported' === Policy::publication( $request, $configured, $live ), 'A draft-only site must leave an existing non-draft alone.' );
-        }
-    }
-}
-check( 'unsupported' === Policy::publication( [ 'publication_status' => 'invalid' ], 'publish' ), 'The ceiling never accepts invalid publication intent.' );
+check( 'unsupported' === Policy::publication( [ 'publication_status' => 'invalid' ], 'publish' ), 'Reject an invalid publication status.' );
 reset_native();
 [ $content, $configuration ] = fixture( 'core', 'page', '501', 'publish' );
 $content['publication_status'] = 'publish';
+$denied = [ 'publish_page' ];
 $plan = Writer::plan( $content, $configuration, [ 'operation_id' => op( 880 ) ] );
-check( is_wp_error( $plan ) && 0 === $inserts && 'publish' === $content['publication_status'], 'A site veto cannot turn a publish delivery into a successful draft.' );
+check( is_wp_error( $plan ) && 0 === $inserts && 'publish' === $content['publication_status'], 'A missing publish capability cannot turn a publish delivery into a successful draft.' );
 $content['publication_status'] = 'draft';
 $plan = ok( Writer::plan( $content, $configuration, [ 'operation_id' => op( 881 ) ] ) );
 $result = ok( Writer::apply( $plan, op( 881 ) ) );
 check( 'draft' === $result['cms_post_status'] && 'draft' === get_post_status( $result['post_id'] ), 'A draft request can still save a draft on a restricted site.' );
-echo "PASS account-independent publication and draft-only restrictions\n";
+$posts[$result['post_id']]->post_status = 'publish';
+[ $update, $configuration ] = fixture( 'core', 'page', '502', 'draft' );
+$update['publication_status'] = 'draft';
+check( is_wp_error( Writer::plan( $update, $configuration, [ 'operation_id' => op( 882 ) ] ) ) && 1 === $inserts, 'Draft intent cannot bypass publishing permissions on an existing live page.' );
+echo "PASS account-independent publication and per-delivery permissions\n";

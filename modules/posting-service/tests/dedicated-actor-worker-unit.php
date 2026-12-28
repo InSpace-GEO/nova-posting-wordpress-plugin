@@ -3,6 +3,7 @@
 require __DIR__ . '/backend-resend-worker-unit.php';
 require __DIR__ . '/worker-publication-fixture.php';
 function is_multisite() { return false; }
+function get_post_type_object( $type ) { return (object) [ 'cap' => (object) [ 'publish_posts' => 'publish_pages' ] ]; }
 $checks = 0;
 [ $job, $store, $server, $worker ] = delivery_fixture();
 Contract_Test_Writer::$crash = true;

@@ -408,7 +408,7 @@ JS;
             foreach ( $choices as $user_id => $name ) {
                 echo '<option value="' . (int) $user_id . '" ' . selected( $user_id, $choice, false ) . '>' . esc_html( $name . ' (#' . $user_id . ')' ) . '</option>';
             }
-            $hint = $choices ? 'Choose an eligible writer without administrative privileges.' : 'No eligible account found. Add a non-administrative writer to this site.';
+            $hint = $choices ? 'Choose a non-administrative writer. NOVA requests the status. Publishing and updating live pages require publishing rights. For a writer limited to their own drafts, select the same posting author.' : 'No eligible account found. Add a non-administrative writer to this site.';
             echo '</select><br><span class="description">' . esc_html( $hint ) . '</span></p>';
             if ( $restricted ) {
                 echo '<p><label><input type="checkbox" name="' . esc_attr( self::OPTION ) . '[restore_administrator]" value="1"> If I choose the default, I confirm that NOVA may use my administrator permissions.</label></p>';
@@ -421,7 +421,7 @@ JS;
         } elseif ( $unavailable && Nova_Bridge_Suite_Posting_Actor::dedicated_eligible( $managed ) ) {
             echo '<p>Delivery disabled. Save this connection to authorize execution account #' . $managed . '.</p>';
         } elseif ( $unavailable ) {
-            echo '<p>Delivery disabled. Check NOVA_POSTING_ACTOR_USER_ID, site membership and publishing permissions. The account must not have administrative privileges.</p>';
+            echo '<p>Delivery disabled. Check NOVA_POSTING_ACTOR_USER_ID, site membership and writing permissions. The account must not have administrative privileges.</p>';
         } elseif ( $restricted ) {
             echo '<p>Dedicated execution account #' . $id . ' is eligible. Individual destinations still check permissions.</p>';
         }
@@ -471,13 +471,9 @@ JS;
         }
         $restricted = null !== Nova_Bridge_Suite_Posting_Actor::dedicated_id( $saved );
         $keep_author = $settings['actor_user_selected'] || ( $restricted && $settings['author_user_id'] );
-        $users = Nova_Bridge_Suite_Posting_Actor::choices( $keep_author ? $settings['author_user_id'] : 0 );
-        // Older releases recorded the last administrator to save, without a user selection.
-        $actor = $keep_author ? $settings['author_user_id'] : Nova_Bridge_Suite_Posting_Actor::default_id( $users );
-        // Preserve the publisher-based default byline, then offer draft writers for both selectors.
-        if ( Nova_Bridge_Suite_Posting_Actor::draft_accounts() ) {
-            $users = Nova_Bridge_Suite_Posting_Actor::choices( $keep_author ? $settings['author_user_id'] : 0, true );
-        }
+        // Keep the existing publisher-based suggestion while listing writers for draft work.
+        $actor = $keep_author ? $settings['author_user_id'] : Nova_Bridge_Suite_Posting_Actor::default_id();
+        $users = Nova_Bridge_Suite_Posting_Actor::choices( $keep_author ? $actor : 0, true );
         echo '<p><label for="nova-posting-actor">Posting author</label><br><select id="nova-posting-actor" name="' . esc_attr( self::OPTION ) . '[author_user_id]"' . ( $users ? ' required' : ' disabled' ) . '>';
         if ( ! isset( $users[ $actor ] ) ) {
             echo '<option value="" selected>' . ( $users ? 'Choose a posting author' : 'No available author' ) . '</option>';
@@ -488,12 +484,6 @@ JS;
         $help = 'Choose the byline for newly created content. Manage delivery permissions under Advanced.';
         echo '</select><br><span class="description">' . ( $users ? $help : 'Give a user on this site an Author role, then select that account here.' ) . '</span></p>';
         self::render_execution_account( $saved, $settings, $users );
-        if ( defined( 'NOVA_POSTING_DRAFT_ONLY' ) && false !== NOVA_POSTING_DRAFT_ONLY ) {
-            if ( Nova_Bridge_Suite_Posting_Actor::draft_accounts() ) {
-                echo '<p>A dedicated account may create and edit drafts without publishing rights. Choose the same posting author if it cannot edit other authors’ drafts.</p>';
-            }
-            echo '<p>Draft-only delivery is configured. NOVA requests to publish or change live content will fail. Only destinations with separate drafts are supported.</p>';
-        }
         if ( '' !== $settings['site_id'] ) { self::render_switch_dialog(); }
         self::render_sync_dialog( $settings );
         submit_button( 'Save NOVA connection' );

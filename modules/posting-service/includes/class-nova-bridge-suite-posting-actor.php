@@ -18,11 +18,6 @@ final class Nova_Bridge_Suite_Posting_Actor {
         } );
     }
 
-    /** Only an explicit site-wide veto may relax the dedicated account's publishing requirement. */
-    public static function draft_accounts(): bool {
-        return defined( 'NOVA_POSTING_DRAFT_ONLY' ) && true === NOVA_POSTING_DRAFT_ONLY;
-    }
-
     private static function can_post( $user, array $types, bool $draft = false ): bool {
         if ( ! empty( $user->spam ) || ! empty( $user->deleted ) ) { return false; }
         foreach ( $types as $type ) {
@@ -37,7 +32,7 @@ final class Nova_Bridge_Suite_Posting_Actor {
         if ( $id < 1 ) { return false; }
         $user = get_userdata( $id );
         if ( ! $user || ( ! is_user_member_of_blog( $id, get_current_blog_id() ) && ! user_can( $user, 'manage_options' ) ) ) { return false; }
-        if ( self::draft_accounts() && $id === self::dedicated_id() ) { return self::dedicated_eligible( $id ); }
+        if ( $id === self::dedicated_id() ) { return self::dedicated_eligible( $id ); }
         return self::can_post( $user, self::publishing_types() );
     }
 
@@ -105,7 +100,27 @@ final class Nova_Bridge_Suite_Posting_Actor {
         ] as $cap ) {
             if ( user_can( $user, $cap ) ) { return false; }
         }
-        return self::can_post( $user, $types, self::draft_accounts() );
+        return self::can_post( $user, $types, true );
+    }
+
+    /** Eligibility lets a member receive work. Only a native draft can skip publication rights. */
+    public static function can_deliver( int $id, string $writer, array $context, array $plan = [] ): bool {
+        $native = in_array( $writer, [ 'local_rules', 'stored_layout_v3', 'owned_cpt_v3', 'fixed_mapping' ], true );
+        $target = (int) ( $context['target_post_id'] ?? 0 );
+        $draft = $native && 'draft' === ( $context['desired_status'] ?? null )
+            && 'draft' === ( $plan['desired_status'] ?? 'draft' )
+            && 'draft' === ( $plan['context']['desired_status'] ?? 'draft' );
+        $user = get_userdata( $id );
+        if ( ! $user ) { return false; }
+        if ( $draft ) {
+            return ! $target || 'draft' === get_post_status( $target );
+        }
+        // Native writers also check the exact new post type and fields during planning and apply.
+        if ( ( $native || 'dictionary_translation' === $writer ) && ( $target || ! empty( $plan['post_type'] ) ) ) {
+            $type = get_post_type_object( $target ? get_post_type( $target ) : $plan['post_type'] );
+            return ! empty( $type->cap->publish_posts ) && user_can( $user, $type->cap->publish_posts );
+        }
+        return self::can_post( $user, self::publishing_types() );
     }
 
     /** A dedicated user must be able to edit a draft attributed to someone else before reserving it. */
@@ -132,20 +147,22 @@ final class Nova_Bridge_Suite_Posting_Actor {
         return self::author_eligible( $id ) ? $id : new WP_Error( 'nova_posting_author', 'The selected author is no longer an active member of this WordPress site.', [ 'status' => 403 ] );
     }
 
-    /** Find site members with a role or direct publishing grant, then verify effective permissions. */
+    /** Keep publisher suggestions stable. The settings selectors can also include draft writers. */
     public static function choices( int $selected = 0, bool $include_drafts = false ): array {
         $choices = [];
         $types = self::publishing_types();
         if ( ! $types ) { return []; }
-        $draft = $include_drafts && self::draft_accounts();
-        $caps = array_values( array_unique( array_map( static function ( $type ) use ( $draft ) {
-            return $draft ? $type->cap->edit_posts : $type->cap->publish_posts;
-        }, $types ) ) );
+        $caps = [];
+        foreach ( $types as $type ) {
+            $caps[] = $type->cap->publish_posts;
+            if ( $include_drafts ) { $caps[] = $type->cap->edit_posts; }
+        }
+        $caps = array_values( array_unique( $caps ) );
         $site = get_current_blog_id();
         for ( $offset = 0; ; $offset += self::BATCH ) {
             $users = get_users( [ 'blog_id' => $site, 'capability__in' => $caps, 'fields' => 'all', 'number' => self::BATCH, 'offset' => $offset, 'orderby' => 'ID', 'order' => 'ASC' ] );
             foreach ( $users as $user ) {
-                if ( self::can_post( $user, $types, $draft ) ) { $choices[ (int) $user->ID ] = $user->display_name; }
+                if ( self::can_post( $user, $types, $include_drafts ) ) { $choices[ (int) $user->ID ] = $user->display_name; }
             }
             if ( count( $users ) < self::BATCH ) { break; }
         }

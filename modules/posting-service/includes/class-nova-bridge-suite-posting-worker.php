@@ -297,6 +297,7 @@ final class Nova_Bridge_Suite_Posting_Worker {
         if ( in_array( $job['phase'], [ 'planned', 'applying', 'committed' ], true ) ) {
             $conflict = self::publication_conflict( $job['payload'], null, true );
             if ( $conflict ) { return $this->block( $job, $conflict ); }
+            if ( ! $this->authorized_plan( $job ) ) { return $this->block( $job, 'publishing_user_unavailable' ); }
         }
         return true;
     }
@@ -305,6 +306,14 @@ final class Nova_Bridge_Suite_Posting_Worker {
         // URL identity is shared across delivery versions and writer types. The
         // canonical URL ID also covers relative versus absolute input spellings.
         return 'publication:' . $job['site_id'] . ':' . $snapshot['url_id'];
+    }
+
+    /** Recheck retained work under the recorded member, including after a remote wait. */
+    private function authorized_plan( array $job ): bool {
+        if ( empty( $this->connection['dedicated_actor'] ) ) { return true; }
+        $actor = $this->actor_id( $job );
+        $payload = $job['payload'];
+        return $actor && Nova_Bridge_Suite_Posting_Actor::can_deliver( $actor, $payload['native_writer'] ?? '', $payload['context'] ?? [], $payload['plan'] ?? [] );
     }
 
     private function actor_id( array $job ): ?int {
@@ -327,7 +336,6 @@ final class Nova_Bridge_Suite_Posting_Worker {
         $content = $payload['content'] ?? [];
         $native = in_array( $payload['native_writer'] ?? '', [ 'local_rules', 'stored_layout_v3', 'owned_cpt_v3', 'fixed_mapping' ], true );
         $requested = $content['publication_status'] ?? null;
-        if ( 'publish' === $requested && Nova_Bridge_Suite_Publication_Policy::draft_only() ) { return 'local_draft_required'; }
         $draft = Nova_Bridge_Suite_Publication_Policy::requires_draft( $content )
             || ( $native && Nova_Bridge_Suite_Publication_Policy::test_url( $content['url'] ?? null ) );
         if ( ! $draft && ( ! $native || 'publish' !== $requested ) ) { return null; }
@@ -395,7 +403,7 @@ final class Nova_Bridge_Suite_Posting_Worker {
                 if ( $conflict ) { return $this->block( $job, $conflict ); }
                 $previous_actor = $this->actor_id( $previous );
                 if ( null === $previous_actor ) { return $this->block( $job, 'dedicated_actor_mismatch' ); }
-                if ( ! Nova_Bridge_Suite_Posting_Actor::eligible( $previous_actor ) ) { return $this->block( $job, 'previous_publishing_user_unavailable' ); }
+                if ( ! Nova_Bridge_Suite_Posting_Actor::eligible( $previous_actor ) || ! $this->authorized_plan( $previous ) ) { return $this->block( $job, 'previous_publishing_user_unavailable' ); }
                 $current = get_current_user_id();
                 wp_set_current_user( $previous_actor );
                 try { $evidence = call_user_func( [ $writer, $method ], $previous['payload']['plan'], $previous['operation_id'] ); }
@@ -572,10 +580,6 @@ final class Nova_Bridge_Suite_Posting_Worker {
                 }
                 if ( $this->default_dispatch ) { $this->writer = self::WRITERS[$writer_name]; }
                 $shared_translation = in_array( $writer_name, [ 'dictionary_translation', 'dictionary_term_translation', 'weglot_source' ], true );
-                $local_draft = Nova_Bridge_Suite_Publication_Policy::draft_only();
-                if ( $local_draft && 'publish' === ( $snapshot['publication_status'] ?? null ) ) {
-                    return $this->native_failure( $job, $snapshot, 'publication_policy_unavailable', [ 'no_native_commit' => true ], 'This site only accepts drafts. NOVA requested publication.' );
-                }
                 if ( ( $static_term || $shared_translation ) && Nova_Bridge_Suite_Publication_Policy::requires_draft( $snapshot ) ) {
                     return $this->native_failure( $job, $snapshot, 'publication_policy_unavailable', [ 'no_native_commit' => true ], 'This destination does not support a separate draft.' );
                 }
@@ -598,12 +602,14 @@ final class Nova_Bridge_Suite_Posting_Worker {
                 $publication = $routing['publication'] ?? 'preserve';
                 if ( ! $static_term && ! $shared_translation ) {
                     $existing = $target ? (string) get_post_status( $target ) : '';
-                    if ( $local_draft && $target && 'draft' !== $existing && ! isset( $snapshot['publication_status'] ) ) { return $this->block( $job, 'local_draft_required' ); }
                     $publication = Nova_Bridge_Suite_Publication_Policy::publication( $snapshot, $publication, $existing );
                 }
                 if ( ! in_array( $publication, [ 'preserve', 'publish', 'draft' ], true ) || ( $static_term && 'publish' !== $publication ) ) { return $this->native_failure( $job, $snapshot, 'publication_policy_unavailable', [ 'no_native_commit' => true ] ); }
                 $desired = 'preserve' === $publication ? ( 'create' === $operation ? 'draft' : get_post_status( $target ) ) : $publication;
                 $context = [ 'site_id' => $job['site_id'], 'delivery_id' => $snapshot['id'], 'content_id' => $snapshot['content_item_id'], 'content_item_id' => $snapshot['content_item_id'], 'content_item_version_id' => $snapshot['content_item_version_id'], 'url_id' => $snapshot['url_id'], 'version' => $snapshot['version_number'], 'operation_id' => $job['operation_id'], 'business_result_id' => $job['operation_id'], 'target_post_id' => $target, 'operation' => $operation, 'desired_status' => $desired, 'actor_user_id' => $actor, 'author_user_id' => $this->author_id( $job ), 'attempt_id' => $fetched['attempt_id'], 'source_sha256' => $snapshot['source_sha256'], 'snapshot_sha256' => hash( 'sha256', $fetched['snapshot_raw'] ), 'delivery_etag' => $fetched['delivery_etag'], 'language' => $snapshot['language'] ];
+                if ( ! empty( $this->connection['dedicated_actor'] ) && ! Nova_Bridge_Suite_Posting_Actor::can_deliver( $actor, $writer_name, $context ) ) {
+                    return $this->native_failure( $job, $snapshot, 'publishing_user_unavailable', [ 'no_native_commit' => true, 'boundary' => 'before_apply' ], 'The execution account lacks permission to publish or update this live destination.' );
+                }
                 // Only a target already live at routing may receive this exception on retries.
                 if ( 'update' === $operation && 'draft' === ( $snapshot['publication_status'] ?? null ) && 'publish' === $desired && ! $static_term && ! $shared_translation ) {
                     $context['live_update_id'] = $target;
@@ -668,6 +674,7 @@ final class Nova_Bridge_Suite_Posting_Worker {
                 if ( 'nova_writer_ambiguous_commit' === $result->get_error_code() ) { return $this->retry( $job, 'native_commit_reconciliation' ); }
                 $conflict = self::publication_conflict( $job['payload'], null, true );
                 if ( $conflict ) { return $this->block( $job, $conflict ); }
+                if ( ! $this->authorized_plan( $job ) ) { return $this->block( $job, 'publishing_user_unavailable' ); }
                 $proof = call_user_func( [ $this->writer, 'recover' ], $job['payload']['plan'], $job['operation_id'] );
                 if ( is_array( $proof ) && 'not_committed' === ( $proof['state'] ?? null ) && true === ( $proof['no_native_commit'] ?? false ) ) { return $this->native_failure( $job, $snapshot, $proof['failure_code'] ?? $result->get_error_code(), $proof, $result->get_error_message() ); }
                 return is_array( $proof ) && ! empty( $proof[$native_id_key] ) ? $this->retry( $job, 'native_commit_reconciliation' ) : $this->block( $job, $result->get_error_code() );

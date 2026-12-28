@@ -26,7 +26,7 @@ If you paused delivery in WordPress on an earlier version, set the pause in NOVA
 
 WordPress suggests a site member based on published posts, pages and editorial custom posts. Select the byline under **Posting author**. New content uses that account as its author, including an account with the standard Author role. Updates preserve the existing byline.
 
-By default, the administrator who saves the connection supplies the permissions for automated writing. To use a [dedicated execution account](docs/dedicated-execution-account.md), open **NOVA connection > Connection details > Advanced · Execution account**, choose a non-administrative publishing member and click **Save NOVA connection**. When `NOVA_POSTING_ACTOR_USER_ID` is set for this site, the account is read-only and site configuration takes precedence.
+By default, the administrator who saves the connection supplies the permissions for automated writing. To use a [dedicated execution account](docs/dedicated-execution-account.md), open **NOVA connection > Connection details > Advanced · Execution account**, choose a non-administrative writer and click **Save NOVA connection**. When `NOVA_POSTING_ACTOR_USER_ID` is set for this site, the account is read-only and site configuration takes precedence.
 
 Already planned deliveries retain their recorded execution and author identities through retries. Resolve unfinished work before changing accounts.
 

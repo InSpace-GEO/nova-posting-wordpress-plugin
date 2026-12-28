@@ -9,13 +9,8 @@ final class Nova_Bridge_Suite_Publication_Policy {
         return is_string( $path ) && 1 === preg_match( '#/(?:lorem-ipsum-demo-informative|lorem-ipsum-demo-service|lorem-ipsum-demo-category)(?:/|$)#i', rawurldecode( $path ) );
     }
 
-    /** Deployment choice. A malformed opt-in must never grant live publishing. */
-    public static function draft_only(): bool {
-        return defined( 'NOVA_POSTING_DRAFT_ONLY' ) && false !== NOVA_POSTING_DRAFT_ONLY;
-    }
-
     public static function requires_draft( array $content ): bool {
-        return self::draft_only() || 'draft' === ( $content['publication_status'] ?? null );
+        return 'draft' === ( $content['publication_status'] ?? null );
     }
 
     /** A delivery may have waited on another service while an editor published this page. */
@@ -29,12 +24,11 @@ final class Nova_Bridge_Suite_Publication_Policy {
         $explicit = array_key_exists( 'publication_status', $content );
         $requested = $explicit ? $content['publication_status'] : $configured;
         if ( $explicit && ! in_array( $requested, [ 'draft', 'publish' ], true ) ) { return 'unsupported'; }
-        if ( $explicit && 'publish' === $requested && self::draft_only() ) { return 'unsupported'; }
         // Explicit draft updates preserve an already published native target.
-        if ( $explicit && 'draft' === $requested && 'publish' === $existing_status && ! self::draft_only() && ! self::test_url( $content['url'] ?? null ) ) {
+        if ( $explicit && 'draft' === $requested && 'publish' === $existing_status && ! self::test_url( $content['url'] ?? null ) ) {
             return 'publish';
         }
-        if ( 'draft' === $requested || self::draft_only() || self::test_url( $content['url'] ?? null ) ) {
+        if ( 'draft' === $requested || self::test_url( $content['url'] ?? null ) ) {
             return '' === $existing_status || 'draft' === $existing_status ? 'draft' : 'unsupported';
         }
         if ( 'draft' === $existing_status && 'publish' === $requested && class_exists( 'Nova_WordPress_Halo_Manifest' )

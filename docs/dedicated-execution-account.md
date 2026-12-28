@@ -27,15 +27,15 @@ NOVA sends `publication_status` with the delivery. The same rules apply to the d
 
 Changes to an already published page are immediately public, even for a draft delivery. No separate copy is created. A draft planned before an editor publishes the page cannot use this exception. Draft requests fail for scheduled, pending or private posts, categories and shared translations without an independent draft state. Reserved application demo URLs for native posts continue to create drafts. HALO protection for existing drafts can refuse publication.
 
-To prohibit live changes across a site, define `NOVA_POSTING_DRAFT_ONLY` as boolean `true` before the plugin loads. Explicit publish requests then fail before writing. Older requests without a status can create or update drafts only. This restriction applies to NOVA deliveries. It does not change the member's WordPress role.
-
 Before upgrading, finish or reconcile work already in progress. Review optional Elementor content rules for unmapped deliveries. A first delivery with an explicit publish request can now go live after verification. Without a status those rules continue to create drafts and preserve the status on later updates. Check old plans held for a status mismatch before resending. Test draft creation, draft updates, publication and updates to live pages in each environment.
 
 ## Accounts without publishing rights
 
-Set `define( 'NOVA_POSTING_DRAFT_ONLY', true );` in wp-config.php before plugins load. Select a dedicated member who can create and edit the relevant content type. Use the same member as Posting author unless the account can edit other authors' content. A Contributor can be suitable for basic text posts. Pages, uploads and custom fields can require additional permissions.
+Select a dedicated member who can create and edit the relevant content type. Use the same member as Posting author unless the account can edit other authors' content. A Contributor can be suitable for basic text posts. Pages, uploads and custom fields can require additional permissions.
 
-This setting applies to every delivery on the site, including updates to existing live URLs. Publish requests fail. Removing the setting makes a member without publishing rights ineligible and pauses delivery until the account or configuration is corrected. Review previously selected accounts before upgrading a site that already enforces draft-only delivery. An account paused solely for missing publish rights may now resume drafting.
+WordPress checks the resolved action for each delivery. A writer without publishing rights can create or edit an authorized draft. Publishing, updating a live URL (even when NOVA sends `draft`) and writing to shared public destinations require publishing rights. A denied delivery fails without an administrator taking over or a publish request being converted to a draft. If permissions change during an interrupted write, check the retained operation before retrying.
+
+If you tested an earlier preview with a site-wide draft restriction, that switch no longer applies. Before upgrading the preview, choose a member without publishing capabilities if live updates must remain blocked. Review the member's permissions for every relevant post type.
 
 ## WooCommerce product categories
 
@@ -45,7 +45,7 @@ Protected metadata such as mapped SEOPress fields may require separate field-lev
 
 ## Limits and recovery
 
-By default the worker requires create, edit and publish capabilities for at least one supported editorial post type. The dedicated draft-only exception above requires an explicit boolean true. Individual post types, existing items, builders, fields and translation providers apply further checks. TranslatePress may require `manage_options`. Test each integration with the selected account.
+The default connection retains its publishing account requirement. Dedicated writers must have create and edit capabilities for at least one supported editorial post type. Individual post types, existing items, builders, fields and translation providers apply further checks. TranslatePress may require `manage_options`. Test each integration with the selected account.
 
 An invalid ID, removal from the site, loss of eligibility or an administrative grant (settings, plugin installation, activation, updates, plugin or theme editing, user management or network management) disables the dedicated account. Retained work under a different account blocks with `dedicated_actor_mismatch`. The plugin preserves that operation and its original identity. Review the existing item and delivery journal before retrying. Do not send a replacement solely to clear a mismatch.
 
