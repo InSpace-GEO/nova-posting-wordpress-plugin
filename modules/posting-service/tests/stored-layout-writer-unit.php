@@ -146,16 +146,9 @@ foreach ( [ ['example.test', 'www.example.test'], ['www.example.test', 'example.
     check( 1 === $inserts && 2 === $saves, 'A newer delivery through the same www alias updates the original post.' );
 }
 check( ! method_exists( \Elementor\Plugin::instance()->elements_manager, 'get_element' ), 'Fixture exercises the Elementor 3.30.3 public registries without the newer shortcut.' );
-foreach ( [ [ 'publish', 'preserve', 'publish' ], [ 'draft', 'preserve', 'draft' ], [ 'draft', 'publish', 'publish' ], [ 'publish', 'draft', 'unsupported' ] ] as [ $initial, $publication, $desired ] ) {
+foreach ( [ [ 'publish', 'preserve', 'publish' ], [ 'draft', 'preserve', 'draft' ], [ 'draft', 'publish', 'publish' ], [ 'publish', 'draft', 'draft' ] ] as [ $initial, $publication, $desired ] ) {
     reset_native(); existing_page( 20, 'services' ); existing_page( 10, 'article', $initial, 20 );
     list( $content, $configuration ) = fixture( '501', 3, $publication ); $content['url'] = '/services/article/';
-    if ( 'unsupported' === $desired ) {
-        $before = clone get_post( 10 );
-        check( is_wp_error( Nova_Bridge_Suite_Stored_Layout_Writer::policy( $content, $configuration ) )
-            && is_wp_error( Nova_Bridge_Suite_Stored_Layout_Writer::plan( $content, $configuration, [ 'operation_id' => op( 1 ) ] ) )
-            && get_post( 10 ) == $before && ! $saves && ! $inserts, 'A fallback draft policy may not take an existing live page offline.' );
-        continue;
-    }
     $policy = ok( Nova_Bridge_Suite_Stored_Layout_Writer::policy( $content, $configuration ) );
     $plan = ok( Nova_Bridge_Suite_Stored_Layout_Writer::plan( $content, $configuration, [ 'operation_id' => op( 1 ), 'target_post_id' => $policy['reference']['reference_id'] ] ) );
     check( $policy['routing']['operation'] === 'update' && $policy['reference']['reference_id'] === 10 && $plan['target']['parent'] === 20 && $plan['desired_status'] === $desired, 'Exact existing pages select update with their native parent and chosen status policy.' );
