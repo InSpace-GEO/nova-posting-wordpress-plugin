@@ -109,23 +109,32 @@ $db = new Static_Query_DB(); $journal = new Nova_Bridge_Suite_Posting_Jobs( $db 
 $result = $worker->process( $f['job'] ); $GLOBALS['fixture_missing_bottom'] = false;
 delivery_check( $result['state'] === 'complete' && $insertions === 1 && ! isset( $result['payload']['plan']['payload']['content_below_products'] ), 'A compiled payload with an omitted missing field creates exactly one category.' );
 delivery_check( json_decode( $server->posts[1], true )['kind'] === 'publication_succeeded' && get_term( $result['target_id'] )->description === '<p>Separate top.</p>', 'Available fields are verified and publication succeeds despite the omitted field.' );
-foreach ( [ 'static-test', 'lorem-ipsum-demo-informative', 'lorem-ipsum-demo-service', 'lorem-ipsum-demo-category' ] as $slug ) {
-    [ $f, $store, $server, $worker ] = static_fixture( false, false, $slug, 'draft' );
+foreach ( [ 'manage_categories', 'edit_categories' ] as $missing ) {
+    [ $f, $store, $server, $worker ] = static_fixture( false, false, 'lorem-ipsum-demo-category', 'draft' );
+    $missing_caps = [ $missing ];
     $result = $worker->process( $f['job'] );
-    $events = array_map( static function ( $bytes ) { return json_decode( $bytes, true ); }, $server->posts );
-    delivery_check( 'complete' === $result['state'] && [ 'received_complete', 'publication_failed' ] === array_column( $events, 'kind' )
-        && 'publication_policy_unavailable' === $events[1]['reason'], 'A category cannot accept a draft delivery: ' . $slug );
-    delivery_check( ! $insertions && ! $terms && ! $term_meta && ! in_array( 'applying', array_column( $store->history, 'phase' ), true )
-        && true === $result['payload']['native_absence_proof']['no_native_commit'], 'A refused category draft never crosses the write boundary.' );
-
-    foreach ( [ 'publish', null ] as $publication ) {
+    $missing_caps = [];
+    delivery_check( ! $insertions && 'publication_failed' === json_decode( $server->posts[1], true )['kind'], 'Draft-marked demos still require ' . $missing );
+}
+foreach ( [ 'static-test', 'lorem-ipsum-demo-informative', 'lorem-ipsum-demo-service', 'lorem-ipsum-demo-category' ] as $slug ) {
+    foreach ( [ 'draft', 'publish', null ] as $publication ) {
         [ $f, $store, $server, $worker ] = static_fixture( false, false, $slug, $publication );
         $store->fail_phase = 'applying';
         delivery_check( is_wp_error( $worker->process( $f['job'] ) ) && $store->saved['phase'] === 'planned' && $insertions === 0, 'A category retains its plan before writing.' );
         $store->fail_phase = '';
+        if ( 'draft' === $publication ) {
+            $planned = $store->saved;
+            $other = $planned;
+            $other['payload']['configuration']['record']['resource_id'] = 'taxonomy:product_tag';
+            $held = $worker->process( delivery_resume( $other ) );
+            delivery_check( 'local_draft_required' === $held['last_error'] && ! $insertions, 'A product tag cannot reuse the category exception.' );
+            $store->saved = $planned;
+        }
         $result = $worker->process( delivery_resume( $store->saved ) );
-        delivery_check( $result['state'] === 'complete' && $insertions === 1 && $result['payload']['context']['desired_status'] === 'publish', 'A resumed explicit publish or legacy category delivery publishes normally: ' . $slug );
-        delivery_check( json_decode( $server->posts[1], true )['kind'] === 'publication_succeeded', 'A category receives a successful publication receipt.' );
+        delivery_check( $result['state'] === 'complete' && $insertions === 1 && $result['payload']['context']['desired_status'] === 'publish', 'A resumed category delivery publishes exactly once: ' . $slug );
+        $receipt = json_decode( $server->posts[1], true );
+        delivery_check( 'publication_succeeded' === $receipt['kind'] && 'publish' === $result['payload']['result']['cms_post_status'], 'A category reports its actual public status.' );
+        delivery_check( $publication === ( $result['payload']['content']['publication_status'] ?? null ), 'The saved delivery retains the original publication request.' );
     }
 }
 
