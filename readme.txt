@@ -1,5 +1,5 @@
 === NOVA WordPress Plugin ===
-Stable tag: 1.17.0
+Stable tag: 1.17.1
 Requires at least: 6.9
 Requires PHP: 8.0
 License: Proprietary
@@ -14,6 +14,9 @@ Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge
 For unattended delivery, keep WP-Cron running. If traffic is low or DISABLE_WP_CRON is enabled, schedule a recurring job such as wp cron event run --due-now for this site. Ordinary page views no longer run NOVA delivery checks directly. Without scheduled events, unfinished batches can stall when HTTPS continuations fail.
 
 == Changelog ==
+
+= 1.17.1 =
+* Restore public WooCommerce product category creation and updates when NOVA requests a draft. This includes test deliveries. WooCommerce product categories have no draft state. Existing permission checks still apply.
 
 = 1.17.0 =
 * Select a dedicated writer without publishing rights for drafts. WordPress checks each delivery and rejects unauthorized live updates, including draft requests targeting published pages.

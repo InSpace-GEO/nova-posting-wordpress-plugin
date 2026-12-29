@@ -331,11 +331,22 @@ final class Nova_Bridge_Suite_Posting_Worker {
         return $actor;
     }
 
+    /** WooCommerce product categories are public terms, including on demo URLs. */
+    private static function product_category( string $writer, array $configuration ): bool {
+        return in_array( $writer, [ 'static_recipe_v1', 'dictionary_term_translation' ], true )
+            && 'static_recipe_v1' === ( $configuration['mode'] ?? null )
+            && 'taxonomy:product_cat' === ( $configuration['record']['resource_id'] ?? null );
+    }
+
     /** Use the frozen delivery, never the current account or a later mapping edit, when resuming work. */
     private static function publication_conflict( array $payload, ?string $verified = null, bool $refresh = false ): ?string {
         $content = $payload['content'] ?? [];
         $native = in_array( $payload['native_writer'] ?? '', [ 'local_rules', 'stored_layout_v3', 'owned_cpt_v3', 'fixed_mapping' ], true );
         $requested = $content['publication_status'] ?? null;
+        if ( 'draft' === $requested && self::product_category( $payload['native_writer'] ?? '', $payload['configuration'] ?? [] ) ) {
+            return 'publish' === ( $payload['context']['desired_status'] ?? null ) && ( null === $verified || 'publish' === $verified )
+                ? null : 'publication_intent_mismatch';
+        }
         $first_rule = 'local_rules' === ( $payload['native_writer'] ?? null ) && 'create' === ( $payload['context']['operation'] ?? null )
             && 'publish' === $requested && Nova_Bridge_Suite_Publication_Policy::first_rule_draft( $payload['configuration'] ?? [] );
         $draft = $first_rule || Nova_Bridge_Suite_Publication_Policy::requires_draft( $content )
@@ -593,7 +604,8 @@ final class Nova_Bridge_Suite_Posting_Worker {
                 }
                 if ( $this->default_dispatch ) { $this->writer = self::WRITERS[$writer_name]; }
                 $shared_translation = in_array( $writer_name, [ 'dictionary_translation', 'dictionary_term_translation', 'weglot_source' ], true );
-                if ( ( $static_term || $shared_translation ) && Nova_Bridge_Suite_Publication_Policy::requires_draft( $snapshot ) ) {
+                if ( ( $static_term || $shared_translation ) && Nova_Bridge_Suite_Publication_Policy::requires_draft( $snapshot )
+                    && ! self::product_category( $writer_name, $configuration ) ) {
                     return $this->native_failure( $job, $snapshot, 'publication_policy_unavailable', [ 'no_native_commit' => true ], 'This destination does not support a separate draft.' );
                 }
                 if ( $shared_translation ) {
