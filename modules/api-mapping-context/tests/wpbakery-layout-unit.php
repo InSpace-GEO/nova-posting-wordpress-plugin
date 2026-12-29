@@ -164,7 +164,7 @@ $GLOBALS['recipe_posts'][901] = (object) [ 'ID' => 901, 'post_type' => 'page', '
 $GLOBALS['recipe_meta'][901] = [];
 $payload = $compiled['writer_payload'];
 recipe_assert( true === $adapter->publication_support( 'page' )['supported'], 'WPBakery has a publishing provider' );
-recipe_assert( false === Nova_Bridge_Suite_Recipe_Builders::adapter( 'divi4' )->publication_support( 'page' )['supported'], 'Other shortcode builders still report no provider' );
+recipe_assert( false === Nova_Bridge_Suite_Recipe_Builders::adapter( 'breakdance' )->publication_support( 'page' )['supported'], 'Other shortcode builders still report no provider' );
 recipe_assert( 'wpbakery-shortcodes-v1' === recipe_ok( $adapter->publication_probe( 'page', $payload, 'publish' ), 'Probe' )['provider_version'], 'The provider version is stable' );
 recipe_ok( $adapter->publication_apply( 901, $payload, [ 'title' => 'Page title', 'excerpt' => 'Short summary' ] ), 'A WPBakery page is written by known ID' );
 recipe_assert( $payload['layout']['raw_shortcodes'] === $GLOBALS['recipe_posts'][901]->post_content && 'Page title' === $GLOBALS['recipe_posts'][901]->post_title && 'Short summary' === $GLOBALS['recipe_posts'][901]->post_excerpt, 'Content, title and excerpt are saved' );

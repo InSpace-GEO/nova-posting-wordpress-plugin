@@ -1111,7 +1111,7 @@ final class Nova_Bridge_Suite_Recipe_Native_Adapter {
         if ( ! empty( $blueprint['template'] ) ) { $payload['meta']['_wp_page_template'] = $blueprint['template']; }
         if ( in_array( $this->builder, [ 'wpbakery', 'avada', 'divi4' ], true ) ) {
             $this->shortcode_helpers(); $document = nova_mapping_wpb_compact_to_shortcodes( $document ); $payload['layout'] = [ 'raw_shortcodes' => $document ];
-            if ( in_array( $this->builder, [ 'wpbakery', 'avada' ], true ) ) { $payload[ $this->builder . '_document' ] = $blueprint['document']; }
+            if ( in_array( $this->builder, [ 'wpbakery', 'avada', 'divi4' ], true ) ) { $payload[ $this->builder . '_document' ] = $blueprint['document']; }
         } elseif ( in_array( $this->builder, [ 'gutenberg', 'divi5' ], true ) ) {
             if ( ! function_exists( 'serialize_blocks' ) ) { return Nova_Bridge_Suite_Recipe_Builders::error( 'provider', 'The native WordPress block serializer is unavailable.' ); }
             if ( 'gutenberg' === $this->builder ) {
@@ -1183,8 +1183,8 @@ final class Nova_Bridge_Suite_Recipe_Native_Adapter {
         return [ 'post_id' => $id, 'status' => 'draft', 'builder' => $this->builder, 'edit_url' => get_edit_post_link( $id, 'raw' ), 'preview_url' => get_preview_post_link( $id ), 'native_result' => [ 'post_id' => $id ] ];
     }
 
-    /* Known-ID publishing for saved WPBakery, Avada and Beaver layouts. */
-    private const PUBLISHERS = [ 'wpbakery' => [ 'name' => 'WPBakery', 'state' => [ '_wpb_vc_js_status', '_wpb_shortcodes_custom_css' ] ], 'avada' => [ 'name' => 'Avada', 'state' => [ '_fusion_builder_status', '_fusion_builder_shortcodes', '_fusion_builder_content' ] ] ];
+    /* Known-ID publishing for saved WPBakery, Avada, Divi 4 shortcode and Beaver layouts. */
+    private const PUBLISHERS = [ 'wpbakery' => [ 'name' => 'WPBakery', 'state' => [ '_wpb_vc_js_status', '_wpb_shortcodes_custom_css' ] ], 'avada' => [ 'name' => 'Avada', 'state' => [ '_fusion_builder_status', '_fusion_builder_shortcodes', '_fusion_builder_content' ] ], 'divi4' => [ 'name' => 'Divi', 'state' => [ '_et_pb_use_builder' ] ] ];
     private function publisher(): ?array { return self::PUBLISHERS[ $this->builder ] ?? null; }
 
     private static function probe_wpbakery( array $payload ) {
@@ -1195,6 +1195,7 @@ final class Nova_Bridge_Suite_Recipe_Native_Adapter {
     }
     /** Builder state written next to the document, as the native draft writer does. */
     private function publication_state( string $content ): array {
+        if ( 'divi4' === $this->builder ) { return [ '_et_pb_use_builder' => 'on' ]; }
         return 'avada' === $this->builder ? [ '_fusion_builder_status' => 'active', '_fusion_builder_shortcodes' => $content, '_fusion_builder_content' => $content ] : [ '_wpb_vc_js_status' => 'true' ];
     }
     private const NO_PROVIDER = 'This builder can prepare layouts, but has no complete known-ID publishing and recovery provider yet.';
@@ -1238,6 +1239,7 @@ final class Nova_Bridge_Suite_Recipe_Native_Adapter {
         foreach ( $payload['meta'] ?? [] as $key => $value ) { update_post_meta( $id, $key, wp_slash( $value ) ); }
         foreach ( $this->publication_state( $content ) as $key => $value ) { update_post_meta( $id, $key, wp_slash( $value ) ); }
         if ( 'wpbakery' === $this->builder ) { nova_mapping_wpb_regenerate_shortcodes_custom_css_meta( $id, $content ); }
+        elseif ( 'divi4' === $this->builder ) { require_once dirname( __DIR__ ) . '/adapters/divi-document.php'; nova_mapping_divi_clear_divi_caches(); }
         elseif ( function_exists( 'fusion_reset_page_cached_css' ) ) { fusion_reset_page_cached_css( $id ); }
         clean_post_cache( $id );
         return $this->publication_verify( $id, $payload );
@@ -1260,7 +1262,7 @@ final class Nova_Bridge_Suite_Recipe_Native_Adapter {
         if ( 'gutenberg' === $this->builder ) { $matches = (string) $post->post_content === ( $payload['native_document'] ?? null ); }
         elseif ( in_array( $this->builder, [ 'wpbakery', 'avada', 'divi4' ], true ) ) {
             $expected = $payload['layout']['raw_shortcodes'] ?? null;
-            if ( in_array( $this->builder, [ 'wpbakery', 'avada' ], true ) && is_array( $payload[ $this->builder . '_document' ] ?? null ) ) { $this->shortcode_helpers(); $expected = nova_mapping_wpb_compact_to_shortcodes( $payload[ $this->builder . '_document' ] ); }
+            if ( in_array( $this->builder, [ 'wpbakery', 'avada', 'divi4' ], true ) && is_array( $payload[ $this->builder . '_document' ] ?? null ) ) { $this->shortcode_helpers(); $expected = nova_mapping_wpb_compact_to_shortcodes( $payload[ $this->builder . '_document' ] ); }
             $matches = is_string( $expected ) && (string) $post->post_content === $expected;
             if ( $matches && 'avada' === $this->builder ) { $matches = (string) get_post_meta( $post_id, '_fusion_builder_shortcodes', true ) === $expected && (string) get_post_meta( $post_id, '_fusion_builder_content', true ) === $expected; }
         } elseif ( 'divi5' === $this->builder ) {

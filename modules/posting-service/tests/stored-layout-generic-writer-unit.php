@@ -146,10 +146,10 @@ $count = $saves; ok( Nova_Bridge_Suite_Stored_Layout_Writer::apply( $plan, op( 1
 reset_native(); $denied = [ 'create_post' ]; check( ! Nova_Bridge_Suite_Stored_Layout_Provider::support( 'core', 'post' )['supported'], 'Native creation capabilities are enforced independently of destination names.' );
 $denied = []; $editor_unavailable = true; check( ! Nova_Bridge_Suite_Stored_Layout_Provider::support( 'gutenberg', 'portfolio' )['supported'], 'A registered destination without content support gives an explicit unavailable reason.' );
 $editor_unavailable = false;
-foreach ( [ 'divi4', 'divi5' ] as $native_builder ) {
-    $unsupported = Nova_Bridge_Suite_Stored_Layout_Provider::support( $native_builder, 'post' );
-    check( ! $unsupported['supported'] && strpos( $unsupported['reason'], 'known-ID' ) !== false, 'Compile/draft support does not advertise recoverable publication for ' . $native_builder );
-}
+$unsupported = Nova_Bridge_Suite_Stored_Layout_Provider::support( 'divi5', 'post' );
+check( ! $unsupported['supported'] && strpos( $unsupported['reason'], 'known-ID' ) !== false, 'Compile/draft support does not advertise recoverable publication for divi5' );
+$inactive = Nova_Bridge_Suite_Stored_Layout_Provider::support( 'divi4', 'post' );
+check( ! $inactive['supported'] && strpos( $inactive['reason'], 'known-ID' ) === false && strpos( $inactive['reason'], 'Activate Divi' ) !== false, 'Divi 4 has a publishing provider that requires an active Divi 4 builder' );
 foreach ( [ 'core', 'gutenberg' ] as $fallback ) {
     reset_native(); $p->post_content = '<!-- wp:divi/placeholder /-->'; $posts[30] = $p;
     [ $content, $config ] = fixture( $fallback );
