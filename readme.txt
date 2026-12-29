@@ -16,8 +16,8 @@ For unattended delivery, keep WP-Cron running. If traffic is low or DISABLE_WP_C
 == Changelog ==
 
 = 1.18.1 =
-* Publish GTranslate and TranslatePress post translations that NOVA sends with the original page's URL. The translation now lands on the provider's language URL (for example /nl/... or /en/...) instead of failing with a language URL error. This also covers a translation and its original being delivered at the same time.
-* Category translations sent with the original's URL are still refused, as before. Weglot and sites without a translation plugin are unchanged.
+* Publish GTranslate and TranslatePress post and category translations that NOVA sends with the original's URL. The translation now lands on the provider's language URL (for example /nl/... or /en/...) instead of failing with a language URL error. This also covers a translation and its original being delivered at the same time.
+* A category translation without a URL group uses the original category at exactly that URL; it waits if that category does not exist yet. Weglot and sites without a translation plugin are unchanged.
 
 = 1.18.0 =
 * Publish saved Divi 4 layouts. NOVA can now create and update pages from a Divi 4 shortcode template, like WPBakery and Avada. Pages open in the Divi builder and Divi's cached CSS is refreshed after each save. Divi 5 layouts are unchanged.

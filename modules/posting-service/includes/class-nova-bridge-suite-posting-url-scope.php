@@ -104,43 +104,57 @@ final class Nova_Bridge_Suite_Posting_Url_Scope {
 
     /** Separate siblings only when both destinations and the distinct content identities are known. */
     public static function independent_translations( array $previous, array $current ): bool {
-        if ( empty( $previous['content_item_id'] ) || empty( $current['content_item_id'] ) || $previous['content_item_id'] === $current['content_item_id'] ) { return false; }
+        $destinations = self::sibling_destinations( $previous, $current );
+        if ( null === $destinations ) { return false; }
+        return reset( $destinations ) !== end( $destinations ) || null !== self::shared_url_destinations( $destinations );
+    }
+
+    /** Both siblings carry one shared URL, the original's, and exactly one is a GTranslate or
+     *  TranslatePress translation of it: the translation lives at the provider URL. */
+    public static function shared_url_translations( array $previous, array $current ): bool {
+        $destinations = self::sibling_destinations( $previous, $current );
+        return null !== $destinations && reset( $destinations ) === end( $destinations ) && null !== self::shared_url_destinations( $destinations );
+    }
+
+    private static function sibling_destinations( array $previous, array $current ): ?array {
+        if ( empty( $previous['content_item_id'] ) || empty( $current['content_item_id'] ) || $previous['content_item_id'] === $current['content_item_id'] ) { return null; }
         $destinations = [];
         $previous_home = null;
         foreach ( [ $previous, $current ] as $snapshot ) {
             $locale = $snapshot['language'] ?? '';
-            if ( ! is_string( $locale ) || ! preg_match( '/^[a-z]{2,8}(?:[-_][a-z0-9]{1,8})*$/iD', $locale ) ) { return false; }
+            if ( ! is_string( $locale ) || ! preg_match( '/^[a-z]{2,8}(?:[-_][a-z0-9]{1,8})*$/iD', $locale ) ) { return null; }
             $key = strtolower( str_replace( '_', '-', $locale ) );
-            if ( isset( $destinations[$key] ) ) { return false; }
+            if ( isset( $destinations[$key] ) ) { return null; }
             $route = self::language_route( $locale );
-            if ( is_wp_error( $route ) ) { return false; }
+            if ( is_wp_error( $route ) ) { return null; }
             if ( $route ) {
                 // A locale and its provider alias can identify the same language despite different article paths.
                 $home = self::url( $route['home'] );
-                if ( is_wp_error( $home ) || $home === $previous_home ) { return false; }
+                if ( is_wp_error( $home ) || $home === $previous_home ) { return null; }
                 $previous_home = $home;
             }
             $target = self::destination( $snapshot['url'] ?? null, $locale, $route );
-            if ( is_wp_error( $target ) ) { return false; }
+            if ( is_wp_error( $target ) ) { return null; }
             $destinations[$key] = $target;
         }
-        if ( reset( $destinations ) !== end( $destinations ) ) { return true; }
-        // Both languages carry one shared URL: the original's. A GTranslate or TranslatePress
-        // translation then lives at the provider URL of that original, a separate destination.
-        if ( ! class_exists( 'Nova_Bridge_Suite_Translation_Writer' ) ) { return false; }
+        return $destinations;
+    }
+
+    private static function shared_url_destinations( array $destinations ): ?array {
+        if ( reset( $destinations ) !== end( $destinations ) || ! class_exists( 'Nova_Bridge_Suite_Translation_Writer' ) ) { return null; }
         $translated = 0;
         foreach ( array_keys( $destinations ) as $key ) {
             $context = Nova_Bridge_Suite_Translation_Writer::provider( $key );
             if ( null === $context ) { continue; }
-            if ( ! Nova_Bridge_Suite_Translation_Writer::follows_shared_url( $context ) ) { return false; }
+            if ( ! Nova_Bridge_Suite_Translation_Writer::follows_shared_url( $context ) ) { return null; }
             $original = preg_replace( '#^(https://[^/]+):443$|^(http://[^/]+):80$#', '$1$2', $destinations[$key]['origin'] ) . $destinations[$key]['path'];
             $localized = Nova_Bridge_Suite_Translation_Writer::translated_url( $context, $original );
-            if ( is_wp_error( $localized ) ) { return false; }
+            if ( is_wp_error( $localized ) ) { return null; }
             $destinations[$key] = self::url( $localized['identity'] );
-            if ( is_wp_error( $destinations[$key] ) ) { return false; }
+            if ( is_wp_error( $destinations[$key] ) ) { return null; }
             ++$translated;
         }
-        return 1 === $translated && reset( $destinations ) !== end( $destinations );
+        return 1 === $translated && reset( $destinations ) !== end( $destinations ) ? $destinations : null;
     }
 
     /** True owns the URL, false is a local skip, WP_Error requires local review. */

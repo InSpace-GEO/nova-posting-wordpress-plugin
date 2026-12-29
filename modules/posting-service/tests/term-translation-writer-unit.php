@@ -45,14 +45,19 @@ class Nova_Bridge_Suite_Mapped_Content_Target {
         return $url === 'https://category.test/shop/example' ? [ 'reference_id' => 17 ] : new WP_Error( 'nova_mapped_target_not_found', 'Missing' );
     }
     public static function native_url( $resource, $kind, $id ) { return $GLOBALS['native_url']; }
-    public static function normalize_url( $url ) { return [ 'identity' => rtrim( $url, '/' ) ]; }
+    public static function normalize_url( $url ) { return [ 'identity' => rtrim( $url, '/' ), 'origin' => 'https://category.test' ]; }
 }
 class Nova_Bridge_Suite_Translation_Writer {
     public static function provider( $language ) { return [ 'provider' => $GLOBALS['provider'], 'source' => 'en', 'language' => 'de' ]; }
     public static function same_language_slot( $a, $b ) { return substr( $a, 0, 2 ) === substr( $b, 0, 2 ); }
     public static function delivery_url( $url, $language ) {
-        return str_starts_with( $url, 'https://category.test/' ) ? rtrim( $url, '/' ) : new WP_Error( 'foreign', 'Foreign URL' );
+        if ( '/' === ( $url[0] ?? '' ) ) { $url = 'https://category.test' . $url; }
+        if ( ! str_starts_with( $url, 'https://category.test/' ) ) { return new WP_Error( 'foreign', 'Foreign URL' ); }
+        // Each language owns its provider home: German under /de/, the original at the root.
+        $german = str_starts_with( $url, 'https://category.test/de/' );
+        return $german === ( 'de' === substr( $language, 0, 2 ) ) ? rtrim( $url, '/' ) : new WP_Error( 'nova_translation_url', 'Other language' );
     }
+    public static function follows_shared_url( $context ) { return in_array( $context['provider'] ?? '', [ 'gtranslate', 'translatepress' ], true ); }
     public static function translated_url( $provider, $url ) { return [ 'identity' => $GLOBALS['localized_url'] ]; }
 }
 require dirname( __DIR__ ) . '/includes/class-nova-bridge-suite-term-translation-writer.php';
@@ -140,5 +145,37 @@ foreach ( [ 'weglot', 'translatepress' ] as $provider ) { foreach ( [ 'product_c
     expect( 'weglot' === $provider ? ( $policy['routing']['publication'] ?? '' ) === 'publish'
         : is_wp_error( $policy ), 'Only Weglot allows a test at the exact localized tag URL' );
 }
+}
+// No URL group: one NOVA URL carries every language. GTranslate and TranslatePress name the original by that URL.
+foreach ( [ 'gtranslate', 'translatepress', 'weglot' ] as $provider ) {
+    $metadata = []; $writes = 0; $permitted = true; $taxonomy = 'product_cat';
+    $native_url = 'https://category.test/shop/example/';
+    $localized_url = 'https://category.test/de/shop/example';
+    $source = [ 'name' => 'English', 'description' => '<p>Original</p>' ];
+    $config = [ 'projection' => [ 'format' => Nova_Bridge_Suite_Category_Recipe::FORMAT ], 'record' => [ 'id' => 'profile', 'revision' => 1, 'resource_id' => 'taxonomy:product_cat' ] ];
+    $context = [ 'operation_id' => 'shared-1', 'site_id' => 'site', 'target_post_id' => 17, 'operation' => 'update', 'desired_status' => 'publish' ];
+    foreach ( [ 'https://category.test/shop/example/', '/shop/example/' ] as $shared_url ) {
+        $content = [ 'site_id' => 'site', 'url' => $shared_url, 'language' => 'de-DE', 'content_item_id' => '42', 'version_number' => 1,
+            'values' => [ 'native' => [ 'name' => [ 'value' => 'Deutsch' ] ] ] ];
+        $policy = Writer::policy( $content, $config );
+        if ( 'weglot' === $provider ) {
+            expect( is_wp_error( $policy ) && $policy->code === 'nova_translation_source_language', 'Weglot still requires a URL group' );
+            continue;
+        }
+        expect( good( $policy )['reference']['reference_id'] === 17, "$provider: the shared URL names the original category" );
+        $plan = good( Writer::plan( $content, $config, $context ) );
+        expect( $plan['target']['target_url'] === $localized_url, "$provider: lands on the provider URL for the original" );
+    }
+    if ( 'weglot' === $provider ) { continue; }
+    good( Writer::apply( $plan, 'shared-1' ) );
+    expect( $writes === 1 && $source['name'] === 'English', "$provider: stores the translation without touching the original" );
+    $bad = $content; $bad['url'] = 'https://category.test/shop/missing/';
+    expect( Writer::policy( $bad, $config )->code === 'nova_translation_source_pending', "$provider: waits when no original exists at the shared URL" );
+    $bad = $content; $bad['url'] = 'https://other.test/shop/example/';
+    expect( is_wp_error( Writer::policy( $bad, $config ) ), "$provider: rejects a foreign shared URL" );
+    $bad = $content; $bad['url'] = 'https://category.test/de/shop/other/';
+    expect( is_wp_error( Writer::policy( $bad, $config ) ), "$provider: rejects a translated URL for another category" );
+    $bad = $content; $bad['url_family'] = [ 'primary_url_id' => '41', 'primary_url' => $native_url, 'primary_language' => 'fr' ];
+    expect( is_wp_error( Writer::policy( $bad, $config ) ), "$provider: an explicit URL group keeps its own checks" );
 }
 echo "Shared category writer checks: $checks passed.\n";

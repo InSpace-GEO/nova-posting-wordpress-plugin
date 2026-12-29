@@ -86,13 +86,21 @@ delivery_check( 'other_mutation_unreconciled' === $held['last_error'], 'A newer 
 // With GTranslate active, the original and its translation on one shared URL are separate destinations.
 delivery_check( true === Nova_Bridge_Suite_Posting_Url_Scope::independent_translations( $english, $snapshot ), 'The two languages are separate destinations.' );
 
-// Category translations keep the early refusal: the category writer has no shared-URL support.
+// Category translations on the shared URL pass the early check and go on to the category writer
+// (its own checks are in term-translation-writer-unit.php).
 $category = $configuration; $category['mode'] = 'static_recipe_v1';
 $category_fixture = nova_contract_fixture( [ 'content' => $snapshot, 'configuration' => $category ] );
 $GLOBALS['configuration'] = $category;
-$store->open = [];
+// The English category's own job is still open for the same URL: it does not hold the translation.
+$store->open = [ [ 'payload' => [ 'content' => $english, 'native_writer' => 'static_recipe_v1' ] ] + $open_original ];
 $server = new Contract_Test_Server( $category_fixture );
-$refused = ( new Nova_Bridge_Suite_Posting_Worker( $category_fixture['connection'], $store, new Nova_Bridge_Suite_Posting_Client( $category_fixture['connection'] ) ) )->process( $category_fixture['job'] );
-delivery_check( 'nova_translation_url' === ( $refused['payload']['failure_code'] ?? '' ), 'A category translation with the shared URL is still refused early: ' . json_encode( [ $refused['state'], $refused['last_error'], $refused['payload']['failure_code'] ?? null ] ) );
+$category_job = ( new Nova_Bridge_Suite_Posting_Worker( $category_fixture['connection'], $store, new Nova_Bridge_Suite_Posting_Client( $category_fixture['connection'] ) ) )->process( $category_fixture['job'] );
+delivery_check( 'failed' !== $category_job['state'] && 'nova_translation_url' !== ( $category_job['payload']['failure_code'] ?? '' ), 'A category translation with the shared URL is no longer refused early: ' . json_encode( [ $category_job['state'], $category_job['last_error'], $category_job['payload']['failure_code'] ?? null ] ) );
+delivery_check( 'other_mutation_unreconciled' !== ( $category_job['last_error'] ?? '' ), 'An open original category job does not hold its translation with the shared URL.' );
+// A newer version of the same category translation still holds the job.
+$store->open = [ [ 'payload' => [ 'content' => [ 'version_number' => 3 ] + $snapshot, 'native_writer' => 'dictionary_term_translation' ] ] + $open_original ];
+$server = new Contract_Test_Server( $category_fixture );
+$held = ( new Nova_Bridge_Suite_Posting_Worker( $category_fixture['connection'], $store, new Nova_Bridge_Suite_Posting_Client( $category_fixture['connection'] ) ) )->process( $category_fixture['job'] );
+delivery_check( 'other_mutation_unreconciled' === $held['last_error'], 'A newer version of the same category translation still holds the job.' );
 
 echo "Shared-URL translation worker: $checks checks passed.\n";
