@@ -384,6 +384,15 @@ final class Nova_Bridge_Suite_Posting_Worker {
     }
 
     /** Fixed mappings can point two URLs at the same native post. Only URL-routed plans can be separated. */
+    /** A fresh or retained post translation (not a category, not a native writer). */
+    private function shared_post_translation( array $job, array $snapshot ): bool {
+        $writer = $job['payload']['native_writer'] ?? '';
+        if ( 'dictionary_translation' === $writer ) { return true; }
+        if ( '' !== $writer || 'received' !== $job['phase'] ) { return false; }
+        $configuration = $job['payload']['configuration'] ?? call_user_func( $this->configuration, $snapshot, $job['site_id'] );
+        return is_array( $configuration ) && in_array( $configuration['mode'] ?? '', [ 'stored_layout_v3', 'owned_cpt_v3' ], true );
+    }
+
     private function writes_delivery_url( array $job, array $source ): bool {
         $mode = $job['payload']['native_writer'] ?? null;
         if ( null === $mode ) {
@@ -545,6 +554,11 @@ final class Nova_Bridge_Suite_Posting_Worker {
             }
             if ( $this->default_dispatch && in_array( $job['phase'], [ 'received', 'planned', 'applying' ], true ) ) {
                 $language_check = Nova_WordPress_GTranslate::check_delivery( $snapshot, $job['phase'], $job['payload']['native_writer'] ?? '' );
+                if ( is_wp_error( $language_check ) && 'nova_translation_url' === $language_check->get_error_code() && $this->shared_post_translation( $job, $snapshot ) ) {
+                    // A post translation may carry its original's URL. The translation writer
+                    // accepts only that exact original and otherwise returns this same error.
+                    $language_check = true;
+                }
                 if ( is_wp_error( $language_check ) ) {
                     if ( 'applying' === $job['phase'] ) { return $this->block( $job, $language_check->get_error_code() ); }
                     return $this->native_failure( $job, $snapshot, $language_check->get_error_code(), [ 'no_native_commit' => true, 'boundary' => 'before_apply' ], $language_check->get_error_message() );

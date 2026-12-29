@@ -59,9 +59,8 @@ check( 'nova_translation_url' === $code( $policy( '/de/horloge-maat-bepalen/' ) 
 check( 'nova_translation_url' === $code( $policy( 'https://other.test/horloge-maat-bepalen/' ) ), 'Another host stays refused.' );
 check( 'nova_translation_url' === $code( $policy( '/nl/another-page/' ) ), 'A localized URL of another page stays refused.' );
 
-// The worker's early language check defers a shared URL to the writer and keeps other answers.
-check( true === Nova_WordPress_GTranslate::check_delivery( [ 'language' => 'nl-NL', 'url' => '/horloge-maat-bepalen/' ], 'received', '' ), 'The early check defers the shared URL to the writer.' );
-check( true === Nova_WordPress_GTranslate::check_delivery( [ 'language' => 'nl-NL', 'url' => '/horloge-maat-bepalen/' ], 'planned', 'dictionary_translation' ), 'A retained translation writer is deferred too.' );
+// The early language check itself is unchanged; the worker defers it for post translations only.
+check( 'nova_translation_url' === $code( Nova_WordPress_GTranslate::check_delivery( [ 'language' => 'nl-NL', 'url' => '/horloge-maat-bepalen/' ], 'received', '' ) ), 'The early check still reports the shared URL.' );
 check( 'nova_gtranslate_secondary_delivery' === $code( Nova_WordPress_GTranslate::check_delivery( [ 'language' => 'nl-NL', 'url' => '/horloge-maat-bepalen/' ], 'planned', 'stored_layout_v3' ) ), 'A retained native writer is still refused a translated delivery.' );
 
 echo "GTranslate shared-URL translations: $checks checks passed.\n";

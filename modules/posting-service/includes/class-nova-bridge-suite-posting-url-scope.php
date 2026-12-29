@@ -124,7 +124,23 @@ final class Nova_Bridge_Suite_Posting_Url_Scope {
             if ( is_wp_error( $target ) ) { return false; }
             $destinations[$key] = $target;
         }
-        return reset( $destinations ) !== end( $destinations );
+        if ( reset( $destinations ) !== end( $destinations ) ) { return true; }
+        // Both languages carry one shared URL: the original's. A GTranslate or TranslatePress
+        // translation then lives at the provider URL of that original, a separate destination.
+        if ( ! class_exists( 'Nova_Bridge_Suite_Translation_Writer' ) ) { return false; }
+        $translated = 0;
+        foreach ( array_keys( $destinations ) as $key ) {
+            $context = Nova_Bridge_Suite_Translation_Writer::provider( $key );
+            if ( null === $context ) { continue; }
+            if ( ! Nova_Bridge_Suite_Translation_Writer::follows_shared_url( $context ) ) { return false; }
+            $original = preg_replace( '#^(https://[^/]+):443$|^(http://[^/]+):80$#', '$1$2', $destinations[$key]['origin'] ) . $destinations[$key]['path'];
+            $localized = Nova_Bridge_Suite_Translation_Writer::translated_url( $context, $original );
+            if ( is_wp_error( $localized ) ) { return false; }
+            $destinations[$key] = self::url( $localized['identity'] );
+            if ( is_wp_error( $destinations[$key] ) ) { return false; }
+            ++$translated;
+        }
+        return 1 === $translated && reset( $destinations ) !== end( $destinations );
     }
 
     /** True owns the URL, false is a local skip, WP_Error requires local review. */

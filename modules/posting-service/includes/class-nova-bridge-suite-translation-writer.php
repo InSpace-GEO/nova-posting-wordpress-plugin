@@ -127,6 +127,12 @@ final class Nova_Bridge_Suite_Translation_Writer {
         return str_replace( [ '%pagename%', '%postname%', '%' . $post->post_type . '%' ], $sample[1] ?? '', $sample[0] ?? '' );
     }
 
+    /** Providers whose translation of a post is addressed by the original's URL alone. Weglot has
+     *  its own source writer and keeps its existing URL checks. */
+    public static function follows_shared_url( $context ): bool {
+        return is_array( $context ) && in_array( $context['provider'] ?? '', [ 'gtranslate', 'translatepress' ], true );
+    }
+
     /** True when a delivery URL (relative or absolute) is the original's own permalink. */
     private static function shares_original_url( $url, $permalink ): bool {
         if ( ! is_string( $url ) || '' === $url || ! is_string( $permalink ) ) { return false; }
@@ -164,7 +170,7 @@ final class Nova_Bridge_Suite_Translation_Writer {
         }
         $intended = self::delivery_url( $content['url'] ?? '', $content['language'] );
         $permalink = 'draft' === $status ? self::source_permalink( $post ) : get_permalink( $post->ID );
-        if ( is_wp_error( $intended ) && ( 'gtranslate' !== $context['provider'] || ! self::shares_original_url( $content['url'] ?? '', $permalink ) ) ) { return $intended; }
+        if ( is_wp_error( $intended ) && ( ! self::follows_shared_url( $context ) || ! self::shares_original_url( $content['url'] ?? '', $permalink ) ) ) { return $intended; }
         if ( ! is_string( $permalink ) ) { return self::error( 'url', 'The original has no verified permalink.' ); }
         $canonical = self::translated_url( $context, $permalink );
         if ( is_wp_error( $canonical ) ) { return $canonical; }
@@ -172,9 +178,9 @@ final class Nova_Bridge_Suite_Translation_Writer {
         // native plan; the immutable delivery URL remains available in the receipt.
         $url = self::delivery_url( $canonical['identity'], $content['language'] );
         if ( is_wp_error( $url ) ) { return $url; }
-        // One NOVA URL can carry every language of a page. When the site's original language
-        // is not NOVA's primary one, a translated language arrives with the original's own URL.
-        // GTranslate then serves it at the provider URL of that original.
+        // One NOVA URL can carry every language of a page, so a translated language may arrive
+        // with the original's own URL. GTranslate and TranslatePress serve it at the provider
+        // URL of that original.
         if ( is_wp_error( $intended ) ) { $intended = $url; }
         if ( 'gtranslate' === $context['provider'] && $intended !== $url ) { return self::error( 'url', 'The delivery URL differs from the configured GTranslate URL for this original.' ); }
         $test_target = Nova_Bridge_Suite_Publication_Policy::validate_shared_test_target( $content, $intended, $url );

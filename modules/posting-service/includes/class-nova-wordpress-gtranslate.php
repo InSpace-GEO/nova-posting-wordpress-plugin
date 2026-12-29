@@ -136,11 +136,7 @@ final class Nova_WordPress_GTranslate {
         if ( ! $fresh && ! in_array( $writer, [ 'dictionary_translation', 'dictionary_term_translation' ], true ) ) { return $native; }
         $provider = Nova_Bridge_Suite_Translation_Writer::provider( $snapshot['language'] );
         if ( ! is_array( $provider ) || 'gtranslate' !== $provider['provider'] ) { return $native; }
-        $url = Nova_Bridge_Suite_Translation_Writer::delivery_url( $snapshot['url'], $snapshot['language'] );
-        // A translated language may arrive with the original's own URL (one NOVA URL for every
-        // language). The translation writer accepts only that exact original and otherwise
-        // returns this same error, so the check moves there.
-        return is_wp_error( $url ) && 'nova_translation_url' === $url->get_error_code() ? true : $url;
+        return Nova_Bridge_Suite_Translation_Writer::delivery_url( $snapshot['url'], $snapshot['language'] );
     }
 
     public static function native_delivery( array $snapshot ) {
