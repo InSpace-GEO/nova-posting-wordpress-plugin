@@ -109,6 +109,8 @@ function nova_wordpress_use_registered_blog_types(): bool {
 }
 
 function nova_bridge_suite_get_managed_blog_post_types(): array {
+    // A default slug or a saved definition alone does not register a Blog destination.
+    if ( ! class_exists( \SEORAI\BodycleanCPT\Plugin::class, false ) ) { return []; }
     if ( nova_wordpress_use_registered_blog_types() ) {
         return \SEORAI\BodycleanCPT\Plugin::get_post_types();
     }
@@ -144,6 +146,8 @@ function nova_bridge_suite_get_managed_blog_post_types(): array {
 }
 
 function nova_bridge_suite_get_managed_blog_rest_bases(): array {
+    // A default slug or a saved definition alone does not register a Blog destination.
+    if ( ! class_exists( \SEORAI\BodycleanCPT\Plugin::class, false ) ) { return []; }
     if ( nova_wordpress_use_registered_blog_types() ) {
         $bases = [];
         foreach ( nova_bridge_suite_get_managed_blog_post_types() as $type ) {
