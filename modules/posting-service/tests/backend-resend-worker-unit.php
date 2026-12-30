@@ -123,6 +123,11 @@ foreach ( [ 'retired', 'still_active', 'unknown_native' ] as $case ) {
     $worker = handover_worker( $fixture, $store, $server ); $next = $worker->process( $fixture['job'] );
     delivery_check( ( 'retired' === $case ) === ( 'complete' === $next['state'] ), 'Newer-version handover requires retired authority and native proof: ' . $case );
     delivery_check( Contract_Test_Writer::$apply === ( 'retired' === $case ? 1 : 0 ), 'No competing/unreconciled native write: ' . $case );
+    if ( 'unknown_native' === $case ) {
+        $detail = $next['payload']['predecessor_error_detail'] ?? '';
+        delivery_check( 'blocked' === $next['state'] && 'previous_native_unreconciled' === $next['last_error'] && false !== strpos( $detail, 'unknown' ) && false !== strpos( $detail, 'v' . $previous['version'] ), 'Show why the earlier delivery could not be reconciled.' );
+        delivery_check( ! array_key_exists( 'native_error_detail', $next['payload'] ), 'The shown reason does not mark this delivery as started.' );
+    }
     if ( 'retired' === $case ) { delivery_check( $store->retired[0][0]['payload']['pending_event'] === $previous['payload']['pending_event'], 'Prior pending receipt survives as history, not an outgoing event.' ); }
 }
 foreach ( [ 'different_url', 'same_url', 'same_url_alias', 'same_locale', 'fixed_target' ] as $case ) {

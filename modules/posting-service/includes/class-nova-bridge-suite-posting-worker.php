@@ -114,6 +114,19 @@ final class Nova_Bridge_Suite_Posting_Worker {
         return $this->jobs->save( $job, [ 'state' => 'blocked', 'last_error' => substr( $code, 0, 100 ) ] );
     }
 
+    /**
+     * Show why an earlier delivery could not be reconciled. The reason is kept under its own key:
+     * native_error_detail would mark this job as started for upgrades and for its own successors.
+     */
+    private function block_on_predecessor( array $job, array $previous, $evidence ) {
+        if ( is_wp_error( $evidence ) ) { $reason = $evidence->get_error_code() . ': ' . $evidence->get_error_message(); }
+        elseif ( is_array( $evidence ) ) { $reason = 'state ' . ( is_string( $evidence['state'] ?? null ) ? $evidence['state'] : 'unknown' ) . ', native write not ruled out'; }
+        else { $reason = 'no reconciliation result'; }
+        $detail = trim( (string) preg_replace( '/\s+/u', ' ', strip_tags( 'Earlier delivery ' . ( $previous['content_id'] ?? '?' ) . ' v' . ( $previous['version'] ?? '?' ) . ': ' . $reason ) ) );
+        $detail = function_exists( 'mb_substr' ) ? mb_substr( $detail, 0, 600 ) : substr( $detail, 0, 600 );
+        return $this->jobs->save( $job, [ 'state' => 'blocked', 'last_error' => 'previous_native_unreconciled', 'payload' => array_merge( $job['payload'], [ 'predecessor_error_detail' => $detail ] ) ] );
+    }
+
     private function retry( array $job, string $code, string $retry_after = '' ) {
         if ( $job['attempts'] >= 8 ) { return $this->block( $job, $code . '_retry_limit' ); }
         $delay = min( 3600, 30 * ( 2 ** max( 0, $job['attempts'] - 1 ) ) );
@@ -457,7 +470,7 @@ final class Nova_Bridge_Suite_Posting_Worker {
                 finally { wp_set_current_user( $current ); }
                 if ( is_wp_error( $evidence ) || ! is_array( $evidence ) ||
                     ( 'not_committed' === ( $evidence['state'] ?? null ) && true !== ( $evidence['no_native_commit'] ?? false ) ) ) {
-                    return $this->block( $job, 'previous_native_unreconciled' );
+                    return $this->block_on_predecessor( $job, $previous, $evidence );
                 }
             }
             $retired = $this->jobs->retire_predecessor( $previous, $evidence );

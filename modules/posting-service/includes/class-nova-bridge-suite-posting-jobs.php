@@ -533,8 +533,10 @@ class Nova_Bridge_Suite_Posting_Jobs {
 
     public function summaries( string $site_id ) {
         $sql = "SELECT id,content_id,version,protocol,state,phase,target_id,attempts,next_attempt,last_error,
-            COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.native_error_detail')),''),
-                JSON_UNQUOTE(JSON_EXTRACT(payload,'$.failure_message'))) AS last_error_detail,
+            CASE WHEN last_error='previous_native_unreconciled'
+                THEN JSON_UNQUOTE(JSON_EXTRACT(payload,'$.predecessor_error_detail'))
+                ELSE COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.native_error_detail')),''),
+                    JSON_UNQUOTE(JSON_EXTRACT(payload,'$.failure_message'))) END AS last_error_detail,
             CASE
                 WHEN state='complete' AND phase='committed'
                     AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.pending_event.kind'))='publication_failed' THEN 'failed'
