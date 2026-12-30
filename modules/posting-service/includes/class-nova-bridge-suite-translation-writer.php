@@ -18,15 +18,21 @@ final class Nova_Bridge_Suite_Translation_Writer {
 
     private static function norm( string $locale ): string { return strtolower( str_replace( '_', '-', $locale ) ); }
 
+    /** NOVA sends Norwegian as the macrolanguage "no"; WordPress and the providers name it Bokmål "nb". */
+    private static function bokmal( string $locale ): string { return preg_replace( '/^no(?=-|$)/', 'nb', $locale ); }
+
     public static function match_language( string $input, array $languages ): string {
-        $input = self::norm( $input ); $exact = []; $primary = [];
+        $input = self::norm( $input ); $exact = []; $primary = []; $bokmal = [];
         if ( ! preg_match( '/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/D', $input ) ) { return ''; }
         foreach ( $languages as $row ) {
             $code = self::norm( $row['code'] ); $alias = self::norm( (string) ( $row['alias'] ?? '' ) );
             if ( $input === $code || $input === $alias ) { $exact[] = $row['code']; }
             if ( strtok( $input, '-' ) === strtok( $code, '-' ) && ( false === strpos( $input, '-' ) || false === strpos( $code, '-' ) ) ) { $primary[] = $row['code']; }
+            $a = self::bokmal( $input ); $b = self::bokmal( $code );
+            if ( $a === $b || ( strtok( $a, '-' ) === strtok( $b, '-' ) && ( false === strpos( $a, '-' ) || false === strpos( $b, '-' ) ) ) ) { $bokmal[] = $row['code']; }
         }
-        $matches = array_unique( $exact ?: $primary );
+        // Bokmål is only a fallback, so a site that names Norwegian "no" keeps its exact or primary match.
+        $matches = array_unique( $exact ?: ( $primary ?: $bokmal ) );
         return count( $matches ) === 1 ? reset( $matches ) : '';
     }
 

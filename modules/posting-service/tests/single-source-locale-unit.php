@@ -111,6 +111,16 @@ check( ! is_wp_error( Writer::policy( $content, $pinned ) ), 'Equivalent locale 
 check( Writer::provider( 'en-US' ) === null && Writer::provider( 'de_DE' )['language'] === 'de', 'Locale resolution' );
 check( is_wp_error( Writer::provider( 'it-IT' ) ), 'Unconfigured language accepted' );
 check( Writer::match_language( 'pt', [ [ 'code' => 'pt-PT' ], [ 'code' => 'pt-BR' ] ] ) === '', 'Ambiguous language selected' );
+$translatepress = [ [ 'code' => 'nl_NL', 'alias' => 'nl' ], [ 'code' => 'en_GB', 'alias' => 'en' ], [ 'code' => 'nb_NO', 'alias' => 'no' ], [ 'code' => 'fr_FR', 'alias' => 'fr' ] ];
+check( Writer::match_language( 'no-NO', $translatepress ) === 'nb_NO', 'NOVA Norwegian no-NO did not match TranslatePress Bokmål nb_NO' );
+check( Writer::match_language( 'no', $translatepress ) === 'nb_NO', 'NOVA Norwegian no did not match TranslatePress Bokmål nb_NO' );
+check( Writer::match_language( 'nb-NO', $translatepress ) === 'nb_NO', 'Bokmål no longer matches itself' );
+check( Writer::match_language( 'no-NO', [ [ 'code' => 'no' ], [ 'code' => 'nb_NO' ] ] ) === 'no', 'A site naming Norwegian "no" lost its existing match to Bokmål' );
+check( Writer::match_language( 'no-NO', [ [ 'code' => 'nb_NO' ], [ 'code' => 'nb_SJ' ] ] ) === 'nb_NO', 'Norwegian ignored its region among Bokmål languages' );
+check( Writer::match_language( 'no', [ [ 'code' => 'nb_NO' ], [ 'code' => 'nb_SJ' ] ] ) === '', 'Norwegian without a region picked one of two Bokmål regions' );
+check( Writer::match_language( 'no-NO', [ [ 'code' => 'no-NO' ], [ 'code' => 'nb_NO' ] ] ) === 'no-NO', 'An exact Norwegian code lost to its Bokmål equivalent' );
+check( Writer::match_language( 'no-NO', [ [ 'code' => 'nn_NO' ] ] ) === '', 'Norwegian matched Nynorsk' );
+check( Writer::match_language( 'nl-NL', $translatepress ) === 'nl_NL', 'Dutch no longer matches' );
 check( Writer::delivery_url( 'stone/', 'de-DE' ) === 'https://de.lingua.test/sub/stone', 'Lost language home or site directory' );
 check( is_wp_error( Writer::delivery_url( 'https://foreign.test/sub/stone/', 'de-DE' ) ), 'Foreign domain accepted' );
 $directories = true;
