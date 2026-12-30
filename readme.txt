@@ -17,6 +17,7 @@ For unattended delivery, keep WP-Cron running. If traffic is low or DISABLE_WP_C
 
 = 1.18.2 =
 * Publish Norwegian translations on sites where the translation plugin names Norwegian Bokmål (nb, for example TranslatePress nb_NO). NOVA sends Norwegian as no-NO, which failed with nova_translation_language_unknown. A site that names Norwegian "no" keeps its existing match.
+* Show why an earlier delivery could not be reconciled. A delivery blocked with previous_native_unreconciled now lists the earlier delivery and its error under Last issue in the NOVA connection delivery list. Delivery behaviour is unchanged.
 
 = 1.18.1 =
 * Publish GTranslate and TranslatePress post and category translations that NOVA sends with the original's URL. The translation now lands on the provider's language URL (for example /nl/... or /en/...) instead of failing with a language URL error. This also covers a translation and its original being delivered at the same time.
