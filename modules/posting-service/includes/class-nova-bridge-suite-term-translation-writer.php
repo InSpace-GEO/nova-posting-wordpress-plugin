@@ -23,6 +23,16 @@ final class Nova_Bridge_Suite_Term_Translation_Writer {
         return is_array( $record ) ? $record : [];
     }
 
+    /** True when the delivery URL (relative or absolute) is the verified original category URL. */
+    private static function is_source_url( $url, string $source_url ): bool {
+        if ( ! is_string( $url ) || '' === $url ) { return false; }
+        $source = Nova_Bridge_Suite_Mapped_Content_Target::normalize_url( $source_url );
+        if ( is_wp_error( $source ) ) { return false; }
+        if ( '/' === $url[0] && ( ! isset( $url[1] ) || '/' !== $url[1] ) ) { $url = ( $source['origin'] ?? '' ) . $url; }
+        $requested = Nova_Bridge_Suite_Mapped_Content_Target::normalize_url( $url );
+        return ! is_wp_error( $requested ) && $requested['identity'] === $source['identity'];
+    }
+
     private static function target( array $content, array $configuration ) {
         $taxonomy = Nova_Bridge_Suite_Category_Recipe::taxonomy( $configuration['record'] );
         if ( '' === $taxonomy ) { return self::error( 'mapping_unsupported', 'Select a WooCommerce category or product tag mapping.' ); }
@@ -40,13 +50,18 @@ final class Nova_Bridge_Suite_Term_Translation_Writer {
             if ( is_wp_error( $source ) ) { return $source; }
             $source_url = $source['source_url'];
         } else {
-            if ( empty( $family['primary_url'] ) || empty( $family['primary_url_id'] ) ||
-                ! Nova_Bridge_Suite_Translation_Writer::same_language_slot( $family['primary_language'] ?? '', $provider['source'] ) ) {
+            $primary_url = $family['primary_url'] ?? ''; $primary_language = $family['primary_language'] ?? '';
+            if ( ! $family && Nova_Bridge_Suite_Translation_Writer::follows_shared_url( $provider ) ) {
+                // No URL group: one NOVA URL carries every language, so this delivery names its
+                // original by URL. The original category must already exist at exactly that URL.
+                $primary_url = $content['url'] ?? ''; $primary_language = $provider['source'];
+            } elseif ( empty( $family['primary_url'] ) || empty( $family['primary_url_id'] ) ||
+                ! Nova_Bridge_Suite_Translation_Writer::same_language_slot( $primary_language, $provider['source'] ) ) {
                 return self::error( 'source_language', 'A category translation requires the explicit original-language URL group member.' );
             }
-            $source_url = Nova_Bridge_Suite_Translation_Writer::delivery_url( $family['primary_url'], $family['primary_language'] );
+            $source_url = Nova_Bridge_Suite_Translation_Writer::delivery_url( $primary_url, $primary_language );
             if ( is_wp_error( $source_url ) ) { return $source_url; }
-            $source_url = Nova_WordPress_Taxonomy_Route::url( $source_url, $taxonomy, $family['primary_language'] );
+            $source_url = Nova_WordPress_Taxonomy_Route::url( $source_url, $taxonomy, $primary_language );
             if ( is_wp_error( $source_url ) ) { return $source_url; }
             $found = Nova_Bridge_Suite_Mapped_Content_Target::resolve( $source_url, 'taxonomy:' . $taxonomy );
             if ( is_wp_error( $found ) ) {
@@ -65,13 +80,18 @@ final class Nova_Bridge_Suite_Term_Translation_Writer {
             return self::error( 'source_identity', 'The original category does not have the URL supplied by its URL group.' );
         }
         $intended = Nova_Bridge_Suite_Translation_Writer::delivery_url( $content['url'] ?? '', $content['language'] );
-        if ( is_wp_error( $intended ) ) { return $intended; }
-        $intended = Nova_WordPress_Taxonomy_Route::url( $intended, $taxonomy, $content['language'] );
-        if ( is_wp_error( $intended ) ) { return $intended; }
+        // The original's own URL (the shared NOVA URL) names this translation's destination too.
+        $shared = is_wp_error( $intended ) && Nova_Bridge_Suite_Translation_Writer::follows_shared_url( $provider ) && self::is_source_url( $content['url'] ?? '', $source_url );
+        if ( is_wp_error( $intended ) && ! $shared ) { return $intended; }
+        if ( ! $shared ) {
+            $intended = Nova_WordPress_Taxonomy_Route::url( $intended, $taxonomy, $content['language'] );
+            if ( is_wp_error( $intended ) ) { return $intended; }
+        }
         $localized = Nova_Bridge_Suite_Translation_Writer::translated_url( $provider, $source_url );
         if ( is_wp_error( $localized ) ) { return $localized; }
         $url = Nova_Bridge_Suite_Translation_Writer::delivery_url( $localized['identity'], $content['language'] );
         if ( is_wp_error( $url ) ) { return $url; }
+        if ( $shared ) { $intended = $url; }
         if ( 'gtranslate' === $provider['provider'] && $intended !== $url ) { return self::error( 'url', 'The delivery URL differs from the configured GTranslate URL for this original.' ); }
         $test_target = Nova_Bridge_Suite_Publication_Policy::validate_shared_test_target( $content, $intended, $url );
         if ( is_wp_error( $test_target ) ) { return $test_target; }

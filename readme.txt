@@ -1,5 +1,5 @@
 === NOVA WordPress Plugin ===
-Stable tag: 1.18.0
+Stable tag: 1.18.1
 Requires at least: 6.9
 Requires PHP: 8.0
 License: Proprietary
@@ -14,6 +14,10 @@ Upload the installable ZIP from the release in WordPress. Deactivate NOVA Bridge
 For unattended delivery, keep WP-Cron running. If traffic is low or DISABLE_WP_CRON is enabled, schedule a recurring job such as wp cron event run --due-now for this site. Ordinary page views no longer run NOVA delivery checks directly. Without scheduled events, unfinished batches can stall when HTTPS continuations fail.
 
 == Changelog ==
+
+= 1.18.1 =
+* Publish GTranslate and TranslatePress post and category translations that NOVA sends with the original's URL. The translation now lands on the provider's language URL (for example /nl/... or /en/...) instead of failing with a language URL error. This also covers a translation and its original being delivered at the same time.
+* A category translation without a URL group uses the original category at exactly that URL; it waits if that category does not exist yet. Weglot and sites without a translation plugin are unchanged.
 
 = 1.18.0 =
 * Publish saved Divi 4 layouts. NOVA can now create and update pages from a Divi 4 shortcode template, like WPBakery and Avada. Pages open in the Divi builder and Divi's cached CSS is refreshed after each save. Divi 5 layouts are unchanged.
