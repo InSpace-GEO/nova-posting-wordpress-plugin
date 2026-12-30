@@ -15,7 +15,7 @@ require getenv( 'NOVA_WP_CORE_FIXTURE' ) . '/plugin.php';
 require getenv( 'NOVA_WP_CORE_FIXTURE' ) . '/class-wp-error.php';
 function is_wp_error( $value ) { return $value instanceof WP_Error; }
 $wp_plugin_paths = [];
-$options = [ NOVA_BRIDGE_SUITE_OPTION => [ 'custom_post_types' => 1, 'service_page_cpt' => 1 ] ];
+$options = [ NOVA_BRIDGE_SUITE_OPTION => [ 'custom_post_types' => 0, 'service_page_cpt' => 1 ] ];
 $checks = 0;
 function route_check( $ok, $what ) { ++$GLOBALS['checks']; if ( ! $ok ) { throw new RuntimeException( $what ); } }
 function wp_normalize_path( $path ) { return str_replace( '\\', '/', $path ); }
@@ -66,7 +66,7 @@ function get_registered_meta_keys( $kind, $type = '' ) {
     return '' === $type ? [] : [ 'subtitle' => [ 'type' => 'string', 'single' => true, 'show_in_rest' => true ] ];
 }
 function is_protected_meta( $name ) { return false; }
-function current_user_can( $cap ) { return 'manage_options' === $cap; }
+function current_user_can( $cap ) { return 'manage_options' === $cap || ( 'edit_post' === $cap && ! empty( $GLOBALS['can_edit_example'] ) ); }
 function get_post_type_object( $type ) { return $GLOBALS['types'][$type] ?? null; }
 function post_type_exists( $type ) { return isset( $GLOBALS['types'][$type] ); }
 function get_post_types( $args, $format ) { return 'names' === $format ? array_merge( [ 'page' ], array_keys( $GLOBALS['types'] ) ) : $GLOBALS['types']; }
@@ -94,6 +94,41 @@ require NOVA_BRIDGE_SUITE_PLUGIN_DIR . 'includes/runtime.php';
 require_once NOVA_BRIDGE_SUITE_PLUGIN_DIR . 'modules/posting-service/includes/class-nova-bridge-suite-stored-custom-fields.php';
 require_once NOVA_BRIDGE_SUITE_PLUGIN_DIR . 'modules/api-mapping-context/includes/class-nova-bridge-suite-content-transport.php';
 add_filter( 'sanitize_option_' . NOVA_BRIDGE_SUITE_OPTION, 'nova_wordpress_module_choices' );
+// Before loading Blog, a theme can own the same slug, even with no classic editor.
+function acf_get_field_groups( $screen ) { return 'blog' === $screen['post_type'] ? [ [ 'key' => 'group_article' ] ] : []; }
+function acf_get_fields( $group ) {
+    return [ [ 'name' => 'sections', 'key' => 'field_sections', 'type' => 'flexible_content', 'layouts' => [
+        [ 'name' => 'article', 'key' => 'layout_article', 'sub_fields' => [
+            [ 'key' => 'field_copy', 'name' => 'copy', 'type' => 'group', 'sub_fields' => [
+                [ 'key' => 'field_text', 'name' => 'text', 'type' => 'wysiwyg' ],
+            ] ],
+        ] ],
+    ] ] ];
+}
+function get_field( $key, $id, $format ) { return [ [ 'acf_fc_layout' => 'article', 'field_copy' => [ 'field_text' => 'Example' ] ] ]; }
+function update_field() { throw new RuntimeException( 'Discovery must be read only.' ); }
+function get_post( $id ) { return (object) [ 'post_type' => 'blog', 'post_content' => '' ]; }
+function get_page_template_slug( $id ) { return ''; }
+require_once NOVA_BRIDGE_SUITE_PLUGIN_DIR . 'modules/api-mapping-context/includes/class-nova-bridge-suite-recipe-acf.php';
+register_post_type( 'blog', [ 'public' => true, 'show_ui' => true, 'supports' => [ 'title' ] ] );
+$can_edit_example = true;
+foreach ( [ null, [ [ 'type' => 'blog', 'slug' => 'articles' ] ] ] as $saved ) {
+    if ( null !== $saved ) { $options['quarantined_cpt_bodyclean_cpts'] = $saved; }
+    $before = $options;
+    route_check( Nova_Bridge_Suite_Recipe_ACF::has_layout( 42 ), 'A third-party blog must expose its populated ACF layout with Blog off.' );
+    route_check( '/nova-bridge/v1/content/blog' === Nova_Bridge_Suite_Content_Transport::route_for( 'blog' ), 'A third-party blog uses normal editorial routing.' );
+    route_check( [] === nova_bridge_suite_get_managed_blog_post_types() && [] === nova_bridge_suite_get_managed_blog_rest_bases(), 'Dormant Blog settings must not claim types or REST bases.' );
+    $values = Nova_Bridge_Suite_Content_Transport::read_named_acf( Nova_Bridge_Suite_Content_Transport::field_catalog( 'blog', 42 )['acf'], 42 );
+    route_check( 'Example' === ( $values['sections'][0]['copy']['text'] ?? null ), 'Nested article content must be readable by field name.' );
+    route_check( $options === $before, 'Detection must not rewrite Blog settings.' );
+}
+$can_edit_example = false;
+route_check( ! Nova_Bridge_Suite_Recipe_ACF::has_layout( 42 ), 'Layout capture still requires permission to edit the example.' );
+$types['blog']->public = $types['blog']->publicly_queryable = false;
+route_check( '' === Nova_Bridge_Suite_Content_Transport::route_for( 'blog' ), 'An internal blog must not gain a route.' );
+unset( $options['quarantined_cpt_bodyclean_cpts'] );
+$options[NOVA_BRIDGE_SUITE_OPTION]['custom_post_types'] = 1;
+require_once NOVA_BRIDGE_SUITE_PLUGIN_DIR . 'modules/cpt/quarantined-cpt.php';
 $instance = new ReflectionProperty( Blog::class, 'instance' );
 $definitions = new ReflectionProperty( Blog::class, 'cpt_definitions' );
 if ( PHP_VERSION_ID < 80100 ) { $instance->setAccessible( true ); $definitions->setAccessible( true ); }
@@ -158,6 +193,7 @@ update_option( NOVA_BRIDGE_SUITE_OPTION, $legacy[NOVA_BRIDGE_SUITE_OPTION] );
 route_check( isset( $types['quarantined'] ) && 'services' === $types['service_page']->has_archive && ! $post_lookups, 'Re-enabling existing modules guessed new routes.' );
 register_blog( $legacy + [ $multi => [ [ 'slug' => 'news' ], [ 'slug' => 'features' ] ] ], false );
 route_check( [ 'news', 'features' ] === nova_bridge_suite_get_managed_blog_post_types() && 'news' === $types['news']->has_archive, 'Saved Blog definitions changed ownership or archive priority.' );
+route_check( '' === Nova_Bridge_Suite_Content_Transport::route_for( 'news' ), 'An active NOVA news type must not gain a duplicate content route.' );
 $pages = $options = $types = [];
 $definitions->setValue( $blog, null );
 nova_wordpress_activate_modules();
@@ -178,6 +214,7 @@ $flushes = 0;
 register_blog( [] );
 route_check( isset( $types['blog'] ) && 'blog' === $types['blog']->has_archive && 'blog' === $types['blog']->rewrite['slug'] && 'Blog Page' === $types['blog']->labels['singular_name'], 'First enablement registers Blog before any settings save.' );
 route_check( $new_site === $options, 'Registration does not write settings.' );
+route_check( '' === Nova_Bridge_Suite_Content_Transport::route_for( 'blog' ), 'An active NOVA blog type must not gain a duplicate content route.' );
 $blog->maybe_flush_rewrite_rules();
 register_blog( $options );
 $blog->maybe_flush_rewrite_rules();
